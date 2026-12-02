@@ -1,0 +1,26 @@
+[project]
+name = "pium-backend"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = [
+    "httpx>=0.28,<1",
+    "langchain>=1.2,<2",
+    "langchain-google-genai>=4,<5",
+    "langchain-ollama>=1,<2",
+    "langchain-openai>=1,<2",
+    "langgraph>=1,<2",
+    "langgraph-checkpoint-sqlite>=3,<4",
+    "mcp>=1.26,<2",
+    "python-dotenv>=1,<2",
+    "tzdata>=2025.2",
+]
+
+[dependency-groups]
+dev = ["pytest>=8,<10"]
+studio = ["langgraph-cli[inmem]>=0.4,<1"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.uv]
+package = false
