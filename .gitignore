@@ -1,0 +1,25 @@
+# Local credentials and configuration
+.env
+.env.*
+!.env.example
+calendar-oauth.json
+
+# PiUM runtime state and Studio data
+/.pium/
+/.langgraph_api/
+checkpoints.sqlite3
+checkpoints.sqlite3-*
+courses.sqlite3
+courses.sqlite3-*
+
+# Python, uv, and pytest
+/.venv/
+/.uv-cache/
+/.pytest_cache/
+__pycache__/
+*.py[cod]
+
+# Windows and Office temporary files
+Thumbs.db
+Desktop.ini
+~$*.docx
