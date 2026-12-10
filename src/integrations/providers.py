@@ -180,7 +180,10 @@ def extract_windows(video_id, title, chapters, windows, focus):
             clip, seen = by_index[n], set()
             built[window]["summary"].append(clip.summary)
             for p in clip.key_points:
-                # a time outside the clip, or a repeated sentence, is the model making things up: drop it, never clamp it
+                # the model sometimes counts from the clip start instead: a value before the clip that fits its length can only mean that
+                if p.at < start and p.at < end - start:
+                    p.at += start
+                # any other time outside the clip, or a repeated sentence, is made up: drop it, never clamp it
                 if not start <= p.at < end or p.detail.strip() in seen or not p.detail.strip():
                     built[window]["dropped"] += 1
                     continue

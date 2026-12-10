@@ -232,3 +232,13 @@ def test_clips_cover_a_window_and_invented_times_are_dropped(monkeypatch):
     assert [(p["seconds"], p["detail"]) for p in window["key_points"]] == [(5, "A 설명"), (140, "B 설명")]  # the second clip starts at 120
     assert window["dropped"] == 2 and window["summary"] == "첫 둘"
     assert sum(1 for part in sent["contents"][0]["parts"] if "videoMetadata" in part) == 2   # one request, two clips
+
+
+def test_clip_relative_times_are_shifted_not_dropped(monkeypatch):
+    import src.integrations.providers as providers
+    point = lambda at, detail: {"at": at, "label": "라벨", "detail": detail, "quote": "말"}
+    clips = [{"index": 1, "summary": "a", "key_points": [point(10, "A")]}, {"index": 2, "summary": "b", "key_points": [point(15, "B")]}]
+    monkeypatch.setenv("GEMINI_API_KEY", "k")
+    monkeypatch.setattr(providers, "request_json", lambda *a, **k: {"candidates": [{"content": {"parts": [{"text": json.dumps({"clips": clips})}]}}]})
+    window = providers.extract_windows("abcdefghijk", "t", [], [(300, 540)], "x")["windows"][0]
+    assert [p["seconds"] for p in window["key_points"]] == [310, 435] and window["dropped"] == 0   # 15 in clip 2 (420-540) means 420+15
