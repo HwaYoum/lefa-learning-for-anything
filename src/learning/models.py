@@ -3,6 +3,17 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 
+class LearningIntent(BaseModel):
+    action: Literal["create", "revise"]
+    course_id: str | None = Field(default=None, max_length=64)
+    question: str = Field(default="", max_length=400)
+    study_minutes: int | None = Field(default=None, ge=1, le=720)
+    recommend_dates: bool = False
+    publish_calendar: bool = False
+    start_date: str | None = Field(default=None, pattern=r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
+    start_time: str | None = Field(default=None, pattern=r"^[0-9]{2}:[0-9]{2}$")
+
+
 class Goal(BaseModel):
     title: str = Field(min_length=1, max_length=180)
     level: str = Field(min_length=1, max_length=100)
