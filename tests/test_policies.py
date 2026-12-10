@@ -127,3 +127,33 @@ def test_calendar_defaults_and_future_check(tmp_path):
     assert policies.check_tool("create_calendar_event", {"topic": "asyncio"}, {}) is None
     assert policies.check_tool("create_calendar_event", {"topic": "asyncio", "first_start": "2099-01-01T10:00:00+09:00"}, {}) is None
     assert "미래" in policies.check_tool("create_calendar_event", {"topic": "asyncio", "first_start": "2020-01-01T10:00:00+09:00"}, {})
+
+
+def chaptered(*edges):
+    starts = [0, *edges]
+    ends = [*edges, 3000]
+    return {"title": "t", "duration": 3000, "chapters": [
+        {"index": n, "start": s, "end": e, "title": f"c{n}"} for n, (s, e) in enumerate(zip(starts, ends))]}
+
+
+def test_chapter_windows_are_merged_up_to_ten_minutes():
+    from src.tools import plan_windows
+    video = chaptered(200, 400, 900, 1200)  # chapters: 0-200, 200-400, 400-900, 900-1200, 1200-3000
+    assert plan_windows(video, [0, 1, 2]) == [(0, 400), (400, 900)]     # 0-200+200-400 merge, 400-900 would exceed 10 min
+    assert plan_windows(video, [0, 3]) == [(0, 200), (900, 1200)]       # non-adjacent chapters stay apart
+    assert plan_windows(video, [4]) == [(1200, 1800), (1800, 2400), (2400, 3000)]  # a long chapter is cut at 10 minutes
+    with pytest.raises(ValueError):
+        plan_windows(video, None, [{"start": 0, "end": 60}])            # chapters must be used when they exist
+    with pytest.raises(ValueError):
+        plan_windows({**video, "chapters": []}, [0])                    # and cannot be invented when absent
+    assert plan_windows({**video, "chapters": []}, None, [{"start": 100, "end": 700}]) == [(100, 700)]
+
+
+def test_video_budget_and_window_policy(monkeypatch):
+    monkeypatch.setenv("LEFA_VIDEO_BUDGET_SECONDS", "900")
+    state = {"search_results": {"v" * 11: chaptered(200, 400, 900, 1200)}, "analyzed_seconds": 0}
+    args = {"video_id": "v" * 11, "focus": "x"}
+    assert policies.check_tool("extract_video", {**args, "chapters": [0, 1]}, state) is None
+    assert "한도" in policies.check_tool("extract_video", {**args, "chapters": [4]}, state)
+    assert "챕터" in policies.check_tool("extract_video", {**args, "windows": [{"start": 0, "end": 100}]}, state)
+    assert "한도" in policies.check_tool("extract_video", {**args, "chapters": [0, 1]}, {**state, "analyzed_seconds": 800})

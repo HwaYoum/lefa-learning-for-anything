@@ -11,15 +11,16 @@ from langchain.messages import AIMessage, HumanMessage, RemoveMessage, SystemMes
 from langgraph.types import Command
 from pydantic import BaseModel
 
-from .config import data_dir, env, topics_dir
+from .config import data_dir, env, topics_dir, video_budget
+from .integrations.providers import load_cache
 from .integrations.providers import ProviderError
 from .models import get_model, guard_model, provider, token_budget, tokens_of
 from .prompts import GUARD
 from .state import LefaContext, LefaState
-from .tools import local_now, local_time, plan_sessions, read_curriculum
+from .tools import local_now, local_time, plan_sessions, plan_windows, read_curriculum
 
 MAX_SEARCHES = 4
-MAX_EXTRACTIONS = 3
+MAX_EXTRACTIONS = 4
 # Tools that stop for a person before they change anything outside the conversation.
 def schedule_text(call, state, runtime):
     """What the approver sees for the calendar call: the concrete schedule the defaults resolve to."""
@@ -51,13 +52,20 @@ def check_tool(name: str, args: dict[str, Any], state: dict) -> str | None:
         if len(state.get("queries", [])) >= MAX_SEARCHES:
             return f"스레드당 YouTube 검색은 {MAX_SEARCHES}회까지입니다."
     if name == "extract_video":
-        video_id = args.get("video_id", "")
-        if video_id not in state.get("search_results", {}):
+        video = state.get("search_results", {}).get(args.get("video_id", ""))
+        if video is None:
             return "검색 결과에 없는 영상 ID입니다. search_youtube 결과의 video_id만 사용하세요."
-        if video_id in state.get("extracted", []):
-            return "이미 추출한 영상입니다."
-        if len(state.get("extracted", [])) >= MAX_EXTRACTIONS:
-            return f"스레드당 영상 추출은 {MAX_EXTRACTIONS}개까지입니다."
+        if sum(1 for x in state.get("tool_audit", []) if x["tool"] == name and x["executed"]) >= MAX_EXTRACTIONS:
+            return f"스레드당 영상 추출 호출은 {MAX_EXTRACTIONS}회까지입니다. 구간을 모아서 한 번에 요청하세요."
+        try:
+            plan = plan_windows(video, args.get("chapters"), args.get("windows"))
+        except ValueError as error:
+            return str(error)
+        cached = load_cache(args["video_id"])["windows"]
+        new = sum(end - start for start, end in plan if f"{start}-{end}" not in cached)
+        if state.get("analyzed_seconds", 0) + new > video_budget():
+            return (f"스레드당 영상 분석 한도({video_budget() // 60}분)를 넘습니다. 이미 {state.get('analyzed_seconds', 0) // 60}분 분석했고 "
+                    f"이번 요청은 {new // 60}분입니다. 가장 필요한 구간만 고르세요.")
     if name == "write_curriculum":
         lessons = args.get("lessons", [])
         ids = [x.get("lesson_id") for x in lessons]
