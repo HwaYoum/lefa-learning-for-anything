@@ -1,12 +1,11 @@
-"""Tiny RAG: chunk the topic's sources, embed with Ollama, return the closest chunks with citable ids."""
+"""Tiny RAG: chunk the topic's sources, embed through the HAI gateway, return the closest chunks with citable ids."""
 import json
 import math
 import re
 
-from langchain_ollama import OllamaEmbeddings
-
 from .config import data_dir, env, topics_dir
-from .models import DEFAULT_OLLAMA
+from .integrations.providers import ProviderError, request_json
+from .models import HAI_API
 
 
 def video_chunks(video_id):
@@ -20,34 +19,39 @@ def video_chunks(video_id):
 
 
 def doc_chunks(topic):
+    """One chunk per paragraph, prefixed with its nearest heading so the heading's subject travels with it."""
     chunks = []
     for file in sorted((topics_dir() / topic / "docs").glob("*.md")):
-        paragraphs = [p.strip() for p in re.split(r"\n\s*\n", file.read_text(encoding="utf-8")) if p.strip()]
-        merged, buffer = [], ""
-        for paragraph in paragraphs:  # glue headings and short lines to the paragraph that follows
-            buffer = f"{buffer}\n{paragraph}".strip()
-            if len(buffer) >= 80:
-                merged.append(buffer)
-                buffer = ""
-        merged += [buffer] if buffer else []
-        chunks += [{"id": f"{file.name}#{n}", "text": text} for n, text in enumerate(merged, 1)]
+        heading, n = "", 0
+        for paragraph in re.split(r"\n\s*\n", file.read_text(encoding="utf-8")):
+            paragraph = paragraph.strip()
+            if paragraph.startswith("#"):
+                heading = paragraph.lstrip("# ").strip()
+            elif paragraph:
+                n += 1
+                chunks.append({"id": f"{file.name}#{n}", "text": f"({heading}) {paragraph}" if heading else paragraph})
     return chunks
 
 
-def embedder():
-    return OllamaEmbeddings(model=env("LEFA_EMBED_MODEL") or env("LEFA_OLLAMA_MODEL", DEFAULT_OLLAMA),
-                            base_url=env("LEFA_OLLAMA_URL", "http://127.0.0.1:11434"))
+def embed(texts):
+    key = env("HAI_GPT_API_KEY")
+    if not key:
+        raise ProviderError("HAI 임베딩", ".env에 HAI_GPT_API_KEY를 입력하세요.")
+    response = request_json("HAI 임베딩", "POST", f"{HAI_API}/embeddings/", headers={"Authorization": f"Bearer {key}"},
+                            json={"model": env("LEFA_EMBED_MODEL", "text-embedding-3-small"), "input": texts})
+    rows = sorted(response["data"], key=lambda row: row["index"])
+    if len(rows) != len(texts):
+        raise ProviderError("HAI 임베딩", "응답 개수가 입력과 일치하지 않습니다.")
+    return [row["embedding"] for row in rows]
 
 
 def cosine(a, b):
     return sum(x * y for x, y in zip(a, b)) / ((math.hypot(*a) * math.hypot(*b)) or 1)
 
 
-def retrieve(query, chunks, k=4):
+def retrieve(query, chunks, k=5):
     if not chunks:
         return []
-    model = embedder()
-    vectors = model.embed_documents([c["text"] for c in chunks])
-    target = model.embed_query(query)
+    *vectors, target = embed([c["text"] for c in chunks] + [query])
     ranked = sorted(zip(chunks, vectors), key=lambda pair: cosine(target, pair[1]), reverse=True)
     return [chunk for chunk, _ in ranked[:k]]

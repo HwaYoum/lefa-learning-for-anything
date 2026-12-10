@@ -17,7 +17,7 @@ def provider(runtime):
 
 
 def token_budget(runtime):
-    return int(context_value(runtime, "token_budget", env("LEFA_TOKEN_BUDGET", "60000")))
+    return int(context_value(runtime, "token_budget", env("LEFA_TOKEN_BUDGET", "300000")))
 
 
 def ollama(model=None):
