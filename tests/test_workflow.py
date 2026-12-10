@@ -22,13 +22,17 @@ def test_approval_progress_and_retrieval(tmp_path):
         new,
     )
     assert result["__interrupt__"][0].value["stage"] == "curriculum"
-    assert result["video_seconds"] <= 1400
-    assert len(result["searches"]) == 2
+    assert result["video_seconds"] == 0
+    assert result["searches"] == []
+    assert services.video.calls == []
+    assert all("sources" not in item for item in result["__interrupt__"][0].value["lessons"])
     assert services.repo.call("read_course", course_id="sql")["course"] is None
     assert services.calendar.events == []
 
     content = graph.invoke(Command(resume=True), new)
     assert content["__interrupt__"][0].value["stage"] == "content_and_calendar"
+    assert content["video_seconds"] <= 1400
+    assert len(content["searches"]) == 2
     assert services.calendar.events == []
     done = graph.invoke(Command(resume=True), new)
     assert done["status"] == "saved"
@@ -75,6 +79,8 @@ def test_deny_or_exceed_budget_never_writes(tmp_path):
     assert services.repo.call("read_course", course_id="sql")["course"] is None
     previous_calls = list(services.video.calls)
     over = graph.invoke({**request, "video_budget_seconds": 100}, run_config("over"))
+    assert over["__interrupt__"][0].value["stage"] == "curriculum"
+    over = graph.invoke(Command(resume=True), run_config("over"))
     assert over["status"] == "insufficient_evidence"
     assert over["video_seconds"] == 0
     assert services.video.calls == previous_calls

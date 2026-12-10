@@ -104,6 +104,13 @@ class DemoAgent:
         if name == "define_learning_goal":
             result = {"title": "SQL 입문", "level": "입문", "days": 2,
                       "topics": ["SELECT", "집계", "JOIN"], "search_query": "SQL SELECT 입문"}
+        elif name == "draft_outline":
+            result = {"lessons": [
+                {"title": title, "objective": objective, "summary": objective,
+                 "estimated_minutes": min(15, evidence["study_minutes"])}
+                for title, objective in (("SELECT 입문", "필요한 열을 조회한다."),
+                                         ("그룹별 집계", "그룹마다 행 개수를 센다."))
+            ]}
         elif name == "filter_video_titles":
             result = {"video_ids": [item["video_id"] for item in evidence["candidates"]]}
         elif name == "assess_coverage":

@@ -16,6 +16,7 @@ from ..integrations.providers import (
     Embeddings, GeminiVideo, ProviderError, YouTube, embedding_document, normalize_segments, secret,
 )
 from .agent import GUARD, LearningAgent
+from .course import lesson_count, outline_lessons
 
 COURSE_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
 MAX_SEARCHES = 5
@@ -213,6 +214,7 @@ def make_graph(services, checkpointer=None, *, studio=False):
         }
 
     def discover(state, agent_graph=None):
+        ensure(state["curriculum_approved"], "조사 전에 커리큘럼 승인이 필요합니다.")
         query = state["search_query"]
         seen = {entry["video_id"] for entry in state["analysis_log"]}
         left = state["video_budget_seconds"] - state["video_seconds"]
@@ -289,12 +291,28 @@ def make_graph(services, checkpointer=None, *, studio=False):
             updates.update(search_query="")
         return {**updates, "missing_topics": missing}
 
+    def outline(state, agent_graph=None):
+        start = date.fromisoformat(state["start_date"]) if state.get("start_date") else None
+
+        def validate(candidate):
+            outline_lessons(state["goal"], candidate["lessons"], study_minutes=state["study_minutes"], start_date=start)
+
+        candidate, updates = decision(services, state, "draft_outline", {
+            "request": state["request"], "goal": state["goal"], "lesson_count": lesson_count(state["goal"]),
+            "study_minutes": state["study_minutes"],
+        }, validate, agent_graph=agent_graph)
+        if candidate is None:
+            return updates
+        return {**updates, "lessons": outline_lessons(
+            state["goal"], candidate["lessons"], study_minutes=state["study_minutes"], start_date=start,
+        )}
+
     def draft(state, agent_graph=None):
         source_by_id = {item["id"]: item for item in state["corpus"]}
 
         def validate(candidate):
             lessons = candidate["lessons"]
-            ensure(0 < len(lessons) <= state["goal"]["days"], "요청한 학습 일수를 초과했습니다.")
+            ensure(len(lessons) == len(state["lessons"]), "승인한 회차마다 영상 구간을 지정하세요.")
             for lesson in lessons:
                 ids = lesson["segment_ids"]
                 ensure(len(ids) == len(set(ids)) and set(ids) <= source_by_id.keys(), "분석 근거에 없는 구간입니다.")
@@ -302,21 +320,18 @@ def make_graph(services, checkpointer=None, *, studio=False):
                 ensure(seconds <= state["study_minutes"] * 60, "하루 학습 시간을 초과했습니다.")
 
         curriculum, updates = decision(services, state, "draft_curriculum", {
-            "request": state["request"], "goal": state["goal"], "segments": state["corpus"],
+            "request": state["request"], "goal": state["goal"], "segments": state["corpus"], "outline": state["lessons"],
             "missing_topics": state["missing_topics"], "study_minutes": state["study_minutes"],
         }, validate, agent_graph=agent_graph)
         if curriculum is None:
             return updates
-        lessons = [
-            {**lesson, "lesson_id": f"lesson-{index}", "sources": cited_sources(lesson, source_by_id)}
-            for index, lesson in enumerate(curriculum["lessons"], 1)
-        ]
+        lessons = [{**card, "segment_ids": lesson["segment_ids"], "sources": cited_sources(lesson, source_by_id)}
+                   for card, lesson in zip(state["lessons"], curriculum["lessons"], strict=True)]
         return {**updates, "lessons": lessons}
 
     def approve_curriculum(state):
         approval = interrupt({
             "stage": "curriculum", "course_id": state["course_id"], "goal": state["goal"], "lessons": state["lessons"],
-            "missing_topics": state["missing_topics"], "video_seconds": state["video_seconds"],
         })
         if approval is True:
             return {"curriculum_approved": True}
@@ -464,7 +479,8 @@ def make_graph(services, checkpointer=None, *, studio=False):
 
     graph = StateGraph(RunState, input_schema=Request)
     nodes = {
-        "validate_request": parse_request, "define_goal": define_goal, "discover": discover, "assess": assess,
+        "validate_request": parse_request, "define_goal": define_goal, "draft_outline": outline,
+        "discover": discover, "assess": assess,
         "draft_curriculum": draft, "approve_curriculum": approve_curriculum, "write_content": write_content,
         "propose_schedule": propose_schedule, "approve_content": approve_content, "save_creation": save_creation,
         "publish_calendar": publish_calendar, "retrieve": retrieve, "draft_revision": draft_revision,
@@ -472,7 +488,7 @@ def make_graph(services, checkpointer=None, *, studio=False):
     }
 
     decision_stages = {
-        "define_goal": "define_learning_goal", "discover": "filter_video_titles",
+        "define_goal": "define_learning_goal", "draft_outline": "draft_outline", "discover": "filter_video_titles",
         "assess": "assess_coverage", "draft_curriculum": "draft_curriculum",
         "write_content": "write_lesson_content", "draft_revision": "draft_revision",
     }
@@ -502,8 +518,9 @@ def make_graph(services, checkpointer=None, *, studio=False):
     graph.add_conditional_edges("validate_request", route_start, ["define_goal", "retrieve", END])
     graph.add_conditional_edges("assess", route_assessment, ["discover", "draft_curriculum", END])
     transitions = {
-        "define_goal": "discover", "discover": "assess", "draft_curriculum": "approve_curriculum",
-        "approve_curriculum": "write_content", "write_content": "propose_schedule",
+        "define_goal": "draft_outline", "draft_outline": "approve_curriculum",
+        "approve_curriculum": "discover", "discover": "assess", "draft_curriculum": "write_content",
+        "write_content": "propose_schedule",
         "propose_schedule": "approve_content", "approve_content": "save_creation", "save_creation": "publish_calendar",
         "retrieve": "draft_revision", "draft_revision": "approve_revision", "approve_revision": "save_revision",
     }

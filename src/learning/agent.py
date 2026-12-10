@@ -12,11 +12,12 @@ from typing_extensions import NotRequired
 
 from ..config import PROMPTS
 from ..integrations.providers import DEFAULT_GEMINI_MODEL, HAI_API, ProviderError, google_error_reason, secret
-from .models import Content, Coverage, Curriculum, Goal, LearningIntent, RankedTitles, Revision
+from .models import Content, Coverage, Curriculum, Goal, LearningIntent, Outline, RankedTitles, Revision
 
 STAGE_SCHEMAS = {
     "interpret_request": LearningIntent,
     "define_learning_goal": Goal,
+    "draft_outline": Outline,
     "filter_video_titles": RankedTitles,
     "assess_coverage": Coverage,
     "draft_curriculum": Curriculum,
