@@ -63,6 +63,33 @@ class CurriculumSources(BaseModel):
     lessons: list[LessonSources] = Field(min_length=1, max_length=60)
 
 
+class SearchVideos(BaseModel):
+    query: str = Field(min_length=1, max_length=200)
+
+
+class AnalyzeVideo(BaseModel):
+    video_id: str = Field(min_length=1, max_length=40)
+
+
+class FinishResearch(BaseModel):
+    reason: str = Field(min_length=1, max_length=400)
+
+
+class MissingEvidence(FinishResearch):
+    missing_topics: list[str] = Field(min_length=1, max_length=60)
+
+
+class RevisionTarget(BaseModel):
+    lesson_id: str
+    title: str = Field(min_length=1, max_length=180)
+    objective: str = Field(min_length=1, max_length=500)
+
+
+class RevisionOutline(FinishResearch):
+    lessons: list[RevisionTarget] = Field(max_length=60)
+    requires_research: bool
+
+
 class LessonContent(BaseModel):
     lesson_id: str
     notes: list[str] = Field(min_length=1, max_length=8)

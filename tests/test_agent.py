@@ -98,7 +98,8 @@ def test_intent_tool_preserves_a_clear_creation_with_a_reference_course():
 
 def test_workflow_exposes_executed_model_tool_subgraphs_to_studio():
     graph = make_graph(live_services(".lefa"), studio=True)
-    stages = {"define_goal", "draft_outline", "discover", "assess", "draft_curriculum", "write_content", "draft_revision"}
+    stages = {"interpret", "define_goal", "draft_outline", "research", "attach_sources",
+              "write_content", "plan_revision", "draft_revision"}
     children = dict(graph.get_subgraphs())
     assert children.keys() == stages
     expanded = graph.get_graph(xray=True)

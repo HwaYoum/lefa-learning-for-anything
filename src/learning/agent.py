@@ -12,17 +12,27 @@ from typing_extensions import NotRequired
 
 from ..config import PROMPTS
 from ..integrations.providers import DEFAULT_GEMINI_MODEL, HAI_API, ProviderError, google_error_reason, secret
-from .models import Content, Coverage, Curriculum, Goal, LearningIntent, Outline, RankedTitles, Revision
+from .models import (
+    AnalyzeVideo, Content, Curriculum, CurriculumSources, FinishResearch, Goal, LearningIntent,
+    MissingEvidence, Outline, RankedTitles, Revision, RevisionOutline, SearchVideos,
+)
 
 STAGE_SCHEMAS = {
     "interpret_request": LearningIntent,
     "define_learning_goal": Goal,
     "draft_outline": Outline,
     "filter_video_titles": RankedTitles,
-    "assess_coverage": Coverage,
     "draft_curriculum": Curriculum,
+    "attach_lesson_sources": CurriculumSources,
     "write_lesson_content": Content,
+    "plan_revision": RevisionOutline,
     "draft_revision": Revision,
+}
+RESEARCH_TOOLS = {
+    "search_videos": SearchVideos,
+    "analyze_video": AnalyzeVideo,
+    "finish_research": FinishResearch,
+    "report_missing": MissingEvidence,
 }
 
 AGENT_PROMPTS = PROMPTS["agent"]
@@ -52,10 +62,11 @@ class DecisionContext(TypedDict):
 class Policy(AgentMiddleware[DecisionState, DecisionContext]):
     state_schema = DecisionState
 
-    def __init__(self, *, name, schema):
+    def __init__(self, *, schemas, include_action=False):
         super().__init__()
-        self.tool_name = name
-        self.schema = schema
+        self.schemas = schemas
+        self.include_action = include_action
+
     def wrap_model_call(self, request, handler):
         return handler(request.override(model=request.runtime.context["model"]))
 
@@ -83,15 +94,19 @@ class Policy(AgentMiddleware[DecisionState, DecisionContext]):
             result.update(jump_to="end", blocked="모델 응답이 토큰 예산을 초과해 도구를 실행하지 않았습니다.")
         if GUARD.search(str(response.content)):
             result.update(jump_to="end", blocked="모델 응답이 실행 정책을 위반했습니다.")
+        if len(response.tool_calls) > 1:
+            result.update(jump_to="end", blocked="한 번에 조사 도구 하나만 실행할 수 있습니다.")
         return result
 
     def wrap_tool_call(self, request, handler):
         call = request.tool_call
         context = request.runtime.context
         try:
-            if call["name"] != self.tool_name:
+            if call["name"] not in self.schemas:
                 raise ValueError("이 단계에서 허용되지 않은 도구입니다.")
-            args = self.schema.model_validate(call["args"]).model_dump()
+            args = self.schemas[call["name"]].model_validate(call["args"]).model_dump()
+            if self.include_action:
+                args["action"] = call["name"]
             if GUARD.search(json.dumps(args, ensure_ascii=False)):
                 raise ValueError("도구 인자가 실행 정책을 위반했습니다.")
             context["validate"](args)
@@ -137,21 +152,26 @@ def get_model(provider):
 
 class LearningAgent:
     def build_graph(self, name):
-        schema = STAGE_SCHEMAS[name]
         instruction = AGENT_PROMPTS["stages"][name]
         stage_line = AGENT_PROMPTS["stage_line"].format(instruction=instruction)
+        is_research = name == "research"
+        schemas = RESEARCH_TOOLS if is_research else {name: STAGE_SCHEMAS[name]}
 
-        def submit(**fields):
-            return AGENT_PROMPTS["tool_messages"]["accepted"], schema.model_validate(fields).model_dump()
+        def make_tool(tool_name, schema):
+            def submit(**fields):
+                payload = schema.model_validate(fields).model_dump()
+                if is_research:
+                    payload["action"] = tool_name
+                return AGENT_PROMPTS["tool_messages"]["accepted"], payload
 
-        tool = StructuredTool.from_function(
-            submit, name=name, description=instruction, args_schema=schema,
-            response_format="content_and_artifact",
-        )
+            return StructuredTool.from_function(
+                submit, name=tool_name, args_schema=schema, response_format="content_and_artifact",
+                description=AGENT_PROMPTS["research_tools"][tool_name] if is_research else instruction,
+            )
         return create_agent(
-            model=init_chat_model(), tools=[tool],
+            model=init_chat_model(), tools=[make_tool(tool_name, schema) for tool_name, schema in schemas.items()],
             system_prompt=f"{SYSTEM}\n{stage_line}",
-            middleware=[Policy(name=name, schema=schema)],
+            middleware=[Policy(schemas=schemas, include_action=is_research)],
             context_schema=DecisionContext,
         )
 

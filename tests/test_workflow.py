@@ -18,7 +18,7 @@ def test_approval_progress_and_retrieval(tmp_path):
     result = graph.invoke(
         {"request": "SQL을 2일 동안 배우고 싶어", "action": "create", "course_id": "sql",
          "start_date": date(2032, 1, 2).isoformat(), "start_time": "19:00",
-         "study_minutes": 120, "video_budget_seconds": 1400},
+         "study_minutes": 120, "video_budget_seconds": 1400, "publish_calendar": True},
         new,
     )
     assert result["__interrupt__"][0].value["stage"] == "curriculum"
@@ -121,7 +121,7 @@ def test_unknown_calendar_result_is_reconciled_before_next_write(tmp_path):
     graph = make_graph(services)
     config = run_config("recover")
     graph.invoke({"request": "SQL을 배우고 싶어", "action": "create", "course_id": "sql",
-                  "start_date": "2032-01-02", "start_time": "19:00"}, config)
+                  "start_date": "2032-01-02", "start_time": "19:00", "publish_calendar": True}, config)
     review = graph.invoke(Command(resume=True), config)
     assert review["__interrupt__"][0].value["stage"] == "content_and_calendar"
 

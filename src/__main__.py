@@ -53,10 +53,10 @@ def show_interrupt(value):
     if stage == "curriculum":
         print(f"\n조사 전 커리큘럼 초안 · {value['goal']['title']}")
         show_lessons(value["lessons"])
-    elif stage == "schedule":
-        print(f"\n시작 날짜와 시간을 입력하세요. {value['days_with_lessons']}회 · 하루 {value['study_minutes']}분")
-    elif stage == "content_and_calendar":
-        print(f"\n콘텐츠 및 일정 초안 · Calendar {value['calendar_id']}")
+    elif stage in {"schedule", "clarify"}:
+        print("\n" + value["question"])
+    elif stage in {"content", "content_and_calendar"}:
+        print("\n수업 자료 및 일정 초안" if value["events"] else "\n수업 자료 초안")
         show_lessons(value["lessons"])
         for event in value["events"]:
             print(f"  {event['start']} – {event['end']} ({event['time_zone']}) · {event['summary']}")
@@ -68,11 +68,15 @@ def show_interrupt(value):
 
 
 def ask(value):
+    if value["stage"] == "clarify":
+        return input("답변 > ").strip() or None
     if value["stage"] == "schedule":
         while True:
             day = input("시작일 YYYY-MM-DD, 취소 cancel > ").strip()
             if day.lower() == "cancel":
                 return False
+            if value.get("date_only"):
+                return {"start_date": day}
             hour = input("시작 시간 HH:MM > ").strip()
             info = {"start_date": day, "start_time": hour, "time_zone": value["time_zone"]}
             try:
@@ -109,7 +113,7 @@ def run_flow(graph, thread, payload, *, pause=False, force_decision=None):
     while pending := result.get("__interrupt__", ()):
         review = pending[0].value
         show_interrupt(review)
-        if force_decision is not None and review["stage"] != "schedule":
+        if force_decision is not None and review["stage"] not in {"schedule", "clarify"}:
             answer, force_decision = force_decision, None
         elif pause:
             answer = None
@@ -143,6 +147,7 @@ def cli_parser():
         command.add_argument("--token-budget", type=int, default=140_000)
         command.add_argument("--pause", action="store_true")
         if name == "create":
+            command.add_argument("--calendar", action="store_true", help="승인한 수업 일정을 Google Calendar에 등록")
             command.add_argument("--start-date")
             command.add_argument("--start-time")
             command.add_argument("--time-zone", default="Asia/Seoul")
@@ -247,15 +252,15 @@ def main():
             if command == "resume":
                 force = {"yes": True, "no": False, None: None}[args.decision]
                 return run_flow(graph, args.thread, None, pause=args.pause, force_decision=force)
-            if command == "create" and bool(args.start_date) != bool(args.start_time):
-                raise ValueError("--start-date와 --start-time을 함께 지정하세요.")
             payload = {"request": args.request, "action": command, "course_id": args.course,
                        "provider": args.provider, "token_budget": args.token_budget}
             if command == "create":
                 payload.update(study_minutes=args.study_minutes, video_budget_seconds=args.video_budget_minutes * 60,
-                               time_zone=args.time_zone)
+                               time_zone=args.time_zone, publish_calendar=args.calendar)
                 if args.start_date:
-                    payload.update(start_date=args.start_date, start_time=args.start_time)
+                    payload["start_date"] = args.start_date
+                if args.start_time:
+                    payload["start_time"] = args.start_time
             return run_flow(graph, args.thread or uuid4().hex, payload, pause=args.pause)
     except (ProviderError, ValueError, RuntimeError) as error:
         print(f"오류 · {error}", file=sys.stderr)

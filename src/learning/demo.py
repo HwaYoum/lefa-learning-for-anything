@@ -108,18 +108,28 @@ class DemoAgent:
         if used + 75 > limit:
             return None, used, [], "모델 토큰 예산을 소진했습니다."
 
-        def planned(title, identifier, objective):
-            return {"title": title, "segment_ids": [identifier], "objective": objective}
-
         def content(lesson_id):
             return {
                 "lesson_id": lesson_id, "notes": ["예제에서 열과 조건을 확인합니다."],
                 "practice": "작은 테이블을 만들고 영상의 예제를 실행해 보세요.",
                 "recap_question": "이 연산의 결과를 바꾸는 조건은 무엇일까요?",
+                "reading_minutes": 2, "practice_minutes": 5,
+                "next_step": "다음에 새 쿼리를 만들 때 같은 조건을 적용해 보세요.",
             }
 
-        if name == "define_learning_goal":
-            result = {"title": "SQL 입문", "level": "입문", "days": 2,
+        tool_name = name
+        if name == "interpret_request":
+            action = "revise" if any(word in evidence["request"] for word in ("수정", "바꿔", "대신", "변경")) else "create"
+            text = (evidence["request"] + " " + evidence["clarification"]).casefold()
+            target = evidence["selected_course_id"] or next((
+                item["course_id"] for item in evidence["courses"]
+                if item["title"].casefold() in text or item["course_id"].casefold() in text
+            ), "")
+            result = {"action": action, "course_id": target or None, "question": "", "study_minutes": None,
+                      "recommend_dates": "수강일" in text, "publish_calendar": "캘린더 등록" in text,
+                      "start_date": None, "start_time": None}
+        elif name == "define_learning_goal":
+            result = {"title": "SQL 입문", "level": "입문", "days": 2, "lesson_count": 2,
                       "topics": ["SELECT", "집계", "JOIN"], "search_query": "SQL SELECT 입문"}
         elif name == "draft_outline":
             result = {"lessons": [
@@ -128,30 +138,45 @@ class DemoAgent:
                 for title, objective in (("SELECT 입문", "필요한 열을 조회한다."),
                                          ("그룹별 집계", "그룹마다 행 개수를 센다."))
             ]}
-        elif name == "filter_video_titles":
-            result = {"video_ids": [item["video_id"] for item in evidence["candidates"]]}
-        elif name == "assess_coverage":
-            known = {item["concept"] for item in evidence["evidence"]}
-            missing = [
-                topic for topic, term in (("SELECT", "SELECT"), ("집계", "GROUP BY"), ("JOIN", "JOIN")) if term not in known
-            ]
-            result = {"missing_topics": missing, "next_query": ("SQL JOIN 기초" if "JOIN" in missing else ""),
-                      "reason": "수집한 영상의 설명과 목표를 비교했습니다."}
-        elif name == "draft_curriculum":
-            result = {"lessons": [planned("SELECT 입문", SELECT, "필요한 열을 조회한다."),
-                                  planned("그룹별 집계", GROUP, "그룹마다 행 개수를 센다.")]}
+        elif name == "research":
+            queries = [query for query in ("SQL SELECT 입문", "SQL JOIN 기초") if query not in evidence["previous_queries"]]
+            actions = evidence["allowed_actions"]
+            if "analyze_video" in actions:
+                result = {"action": "analyze_video", "video_id": evidence["candidates"][0]["video_id"]}
+            elif queries and "search_videos" in actions:
+                result = {"action": "search_videos", "query": queries[0]}
+            elif "finish_research" in actions:
+                result = {"action": "finish_research", "reason": "검색한 SQL 자료를 검토했습니다."}
+            else:
+                result = {"action": "report_missing", "missing_topics": ["SQL 영상"], "reason": "검증된 영상이 없습니다."}
+            tool_name = result["action"]
+        elif name == "attach_lesson_sources":
+            ids = {row["id"] for row in evidence["segments"]}
+            result = {"lessons": [
+                {"lesson_id": row["lesson_id"], "segment_ids": [key] if key in ids else []}
+                for row, key in zip(evidence["outline"], (SELECT, GROUP), strict=True)
+            ]}
         elif name == "write_lesson_content":
             result = {"lessons": [content(item["lesson_id"]) for item in evidence["lessons"]]}
+        elif name == "plan_revision":
+            future = [item for item in evidence["lessons"] if item["lesson_id"] not in evidence["completed"]]
+            target = {"lesson_id": future[-1]["lesson_id"], "title": "JOIN으로 표 연결", "objective": "공통 키로 두 표를 연결한다."}
+            research = "추가 조사" in evidence["request"]
+            result = {"reason": "다음 수업을 JOIN 예제로 변경합니다.", "requires_research": research,
+                      "lessons": [target] if evidence["evidence"] or research else []}
+        elif name == "draft_revision":
+            replacements = []
+            if evidence["retrieved"]:
+                target = evidence["targets"][0]
+                replacements.append({
+                    **target, **content(target["lesson_id"]), "segment_ids": [evidence["retrieved"][0]["id"]],
+                })
+            result = {"reason": "다음 수업을 JOIN 예제로 변경합니다.", "replacements": replacements}
         else:
-            identifier = evidence["retrieved"][0]["id"]
-            future = [item for item in evidence["existing_lessons"] if item["lesson_id"] not in evidence["completed"]]
-            result = {"reason": "다음 수업을 JOIN 예제로 변경합니다.", "replacements": [
-                {**planned("JOIN으로 표 연결", identifier, "공통 키로 두 표를 연결한다."),
-                 **content(future[-1]["lesson_id"])}
-            ]}
+            raise ValueError(f"지원하지 않는 데모 단계입니다. {name}")
 
         validate(result)
-        return result, used + 75, [{"tool": name, "executed": True, "args": result}], ""
+        return result, used + 75, [{"tool": tool_name, "executed": True, "args": result}], ""
 
 
 def demo_services(path):
