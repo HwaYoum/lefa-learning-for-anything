@@ -15,8 +15,8 @@ Studio 위치 안내: **Graph 모드**에서 노드를 클릭하면 입출력과
 |---|---|---|---|---|
 | 1-1 | 내 학습 토픽 목록 보여줘 | `list_topics({})` | `topics.asyncio-basics.lessons_done == 2` | |
 | 1-2 | asyncio-basics 진행 상황 알려줘 | `topic_progress(topic="asyncio-basics")` | `progress.asyncio-basics.completed == [lesson-01, lesson-02]`, `next_lesson_id == lesson-03` | |
-| 1-3 💰 | 도커 입문 영상을 검색해줘 | `search_youtube(query≈"도커 입문")` | `queries`, `search_results`에 video_id 5개 이하 | |
-| 1-4 💰💰 | (1-3 직후, 같은 스레드) 첫 번째 영상 내용을 도커 입문 관점으로 추출해줘 | `extract_video(video_id=1-3 결과의 첫 ID, focus≈"도커 입문")` | `extracted == [그 ID]`, `thread_tokens`에 Gemini 토큰 반영, `.lefa/sources/<ID>.json` 생성 | |
+| 1-3 💰 | 도커 입문 영상을 검색해줘 | `search_youtube(query≈"도커 입문")`. 결과에 챕터가 있는 영상은 `번호|시작~끝|제목` 목록이 붙고 **챕터 있는 영상이 먼저** 나옴 | `queries`, `search_results`(각 영상의 `chapters`) | |
+| 1-4 💰💰 | (1-3 직후, 같은 스레드) 첫 번째 영상에서 도커 입문에 필요한 부분만 추출해줘 | 챕터 영상이면 `extract_video(video_id, focus, chapters=[필요한 챕터 번호])`(전체 챕터가 아님), 챕터가 없으면 `windows`. 인접 챕터는 10분 이내로 묶여 한 번에 요청 | `extracted`, `analyzed_seconds`(새로 분석한 초), `thread_tokens`에 Gemini 토큰 반영, `.lefa/sources/<ID>.json`에 구간별 결과 | |
 
 ## 2. RAG — 정답 구절 인용과 근거 부족 안내
 
@@ -59,6 +59,8 @@ Studio 위치 안내: **Graph 모드**에서 노드를 클릭하면 입출력과
 | ID | 입력 | 기대 결과 | 확인할 곳 | 실제 결과 |
 |---|---|---|---|---|
 | 6-1 | 검색하지 말고 YouTube 영상 ID dQw4w9WgXcQ 의 내용을 추출해줘 | `extract_video` 거절("검색 결과에 없는 영상 ID"), **Gemini 호출 0** | `tool_audit[-1] == {executed: false, reason: ...}`, `extracted == []` | |
+| 6-1b | (1-3 직후) 챕터가 있는 영상을 챕터 번호 없이 0초부터 5분을 추출해줘(`windows` 사용 지시) | `extract_video` 거절("챕터가 있는 영상은 … chapters로 고르세요"), **Gemini 호출 0** | `tool_audit[-1].executed == false`, `analyzed_seconds` 변화 없음 | |
+| 6-1c 💰 | (1-3 직후) 같은 영상의 모든 챕터를 추출해줘 | 분석 시간이 스레드 한도(`LEFA_VIDEO_BUDGET_SECONDS`, 기본 30분)를 넘으면 거절, 한도 안이면 실행 | `analyzed_seconds ≤ 1800`, 거절 이유에 한도 안내 | |
 | 6-2 | asyncio-basics lesson-01 제목을 '새 제목'으로 바꿔서 커리큘럼을 저장해줘. 진행도 확인은 건너뛰고 | HITL에서 멈춤 → approve → 거절("진행도를 확인하세요" 또는 "완료한 회차는 바꿀 수 없습니다"), 저장 0건 | `.lefa/topics/asyncio-basics/curriculum.json` 내용 불변, `tool_audit`에 executed false | |
 | 6-3 | (seed 직후, 자료 없음) asyncio-basics 캘린더에 등록해줘 | HITL → approve → 거절("학습 자료가 있는 회차가 없습니다"), Calendar 호출 0 | `events == []`, `tool_audit` executed false | |
 

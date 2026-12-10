@@ -1,26 +1,29 @@
 """Tiny RAG: chunk the topic's sources, embed through the HAI gateway, return the closest chunks with citable ids."""
-import json
 import math
 import re
 
-from .config import data_dir, env, topics_dir
-from .integrations.providers import ProviderError, request_json
+from .config import env, topics_dir
+from .integrations.providers import ProviderError, chapter_at, load_cache, request_json
 from .models import HAI_API
 
 
 def video_chunks(video_id):
-    file = data_dir() / "sources" / f"{video_id}.json"
-    if not file.is_file():
-        return []
-    notes = json.loads(file.read_text(encoding="utf-8"))
-    chunks = [{"id": f"{video_id}@summary", "text": notes["summary"]}]
-    chunks += [{"id": f"{video_id}@{p['seconds']}s", "text": p["point"]} for p in notes["key_points"]]
+    """One chunk per window summary and per key point; ids carry the second so a citation can link to that moment."""
+    cache = load_cache(video_id)
+
+    def chunk(seconds, text):
+        chapter = chapter_at(cache["chapters"], seconds)
+        return {"id": f"{video_id}@{seconds}s", "text": f"({chapter}) {text}" if chapter else text}
+
+    chunks = []
+    for window in cache["windows"].values():
+        chunks.append(chunk(window["start"], window["summary"]))
+        chunks += [chunk(p["seconds"], p["point"]) for p in window["key_points"]]
     return chunks
 
 
 def video_title(video_id):
-    file = data_dir() / "sources" / f"{video_id}.json"
-    return (json.loads(file.read_text(encoding="utf-8")).get("title") if file.is_file() else "") or video_id
+    return load_cache(video_id)["title"] or video_id
 
 
 def doc_chunks(topic):
@@ -54,7 +57,7 @@ def cosine(a, b):
     return sum(x * y for x, y in zip(a, b)) / ((math.hypot(*a) * math.hypot(*b)) or 1)
 
 
-def retrieve(query, chunks, k=5):
+def retrieve(query, chunks, k=6):
     if not chunks:
         return []
     *vectors, target = embed([c["text"] for c in chunks] + [query])

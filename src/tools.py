@@ -12,8 +12,7 @@ from pydantic import BaseModel, Field
 
 from .config import env, topics_dir
 from .integrations.connections import create_calendar_events, internal_mcp
-from .integrations.providers import VIDEO_ID
-from .integrations.providers import extract_video as gemini_extract
+from .integrations.providers import VIDEO_ID, WINDOW_SECONDS, extract_windows
 from .integrations.providers import search_youtube as youtube_search
 from .models import get_model, provider, tokens_of
 from .prompts import WRITER
@@ -64,22 +63,78 @@ def topic_progress(topic: Slug, runtime: ToolRuntime) -> Command:
 
 # --- YouTube + Gemini -------------------------------------------------------------------------------------
 
+MAX_WINDOWS = 8
+
+
+class Window(BaseModel):
+    start: int = Field(ge=0, description="시작 초")
+    end: int = Field(gt=0, description="끝 초")
+
+
+def plan_windows(video, chapters=None, windows=None):
+    """The (start, end) windows Gemini will watch. Videos with chapters are cut along chapter edges only."""
+    limit, duration = WINDOW_SECONDS, video["duration"]
+    if video["chapters"]:
+        if windows:
+            raise ValueError("챕터가 있는 영상은 windows가 아니라 chapters(챕터 번호)로 구간을 고르세요.")
+        if not chapters:
+            raise ValueError("챕터가 있는 영상은 회차에 필요한 챕터 번호를 chapters로 지정하세요.")
+        by_index = {c["index"]: c for c in video["chapters"]}
+        if set(chapters) - set(by_index):
+            raise ValueError("영상에 없는 챕터 번호입니다.")
+        spans = []
+        for number in sorted(set(chapters)):
+            start, end = by_index[number]["start"], by_index[number]["end"]
+            while end - start > limit:  # a long chapter is cut into 10-minute pieces
+                spans.append((start, start + limit))
+                start += limit
+            spans.append((start, end))
+        merged = []
+        for start, end in spans:  # neighbouring chapters share one window while it stays within 10 minutes
+            if merged and merged[-1][1] == start and end - merged[-1][0] <= limit:
+                merged[-1] = (merged[-1][0], end)
+            else:
+                merged.append((start, end))
+    else:
+        if chapters:
+            raise ValueError("이 영상에는 챕터가 없습니다. windows(시작·끝 초)로 구간을 지정하세요.")
+        if not windows:
+            raise ValueError("챕터가 없는 영상은 windows(시작·끝 초)로 분석할 구간을 지정하세요.")
+        merged = [(w["start"], w["end"]) if isinstance(w, dict) else (w.start, w.end) for w in windows]
+        for start, end in merged:
+            if end - start < 15 or end - start > limit or end > duration:
+                raise ValueError(f"구간은 15초~{limit // 60}분이며 영상 길이({duration}초) 안이어야 합니다.")
+    if len(merged) > MAX_WINDOWS:
+        raise ValueError(f"한 번에 분석할 구간은 최대 {MAX_WINDOWS}개입니다. 더 중요한 구간만 고르세요.")
+    return merged
+
+
+def chapter_lines(video):
+    stamp = lambda s: f"{s // 60}:{s % 60:02d}"
+    return [f"{c['index']}|{stamp(c['start'])}~{stamp(c['end'])}|{c['title']}" for c in video["chapters"]]
+
+
 @tool
 def search_youtube(query: str, runtime: ToolRuntime) -> Command:
-    """YouTube에서 키워드로 학습 영상을 검색한다(YouTube Data API). 영상 ID·제목·채널·길이(초)를 돌려준다."""
+    """YouTube에서 키워드로 학습 영상을 검색한다(YouTube Data API). 영상 ID·제목·채널·길이(초)와, 챕터가 있으면
+    챕터 목록('번호|시작~끝|제목')을 돌려준다. 챕터가 있는 영상이 먼저 나온다."""
     videos = youtube_search(query.strip())
-    return reply(runtime, {"videos": videos}, queries=[query.strip()],
-                 search_results={v["video_id"]: {"title": v["title"], "duration": v["duration"]} for v in videos})
+    shown = [{**{k: v for k, v in x.items() if k != "chapters"}, **({"chapters": chapter_lines(x)} if x["chapters"] else {})} for x in videos]
+    return reply(runtime, {"videos": shown}, queries=[query.strip()],
+                 search_results={v["video_id"]: {"title": v["title"], "duration": v["duration"], "chapters": v["chapters"]} for v in videos})
 
 
 @tool
-def extract_video(video_id: str, focus: str, runtime: ToolRuntime) -> Command:
-    """검색 결과의 영상 하나를 Gemini가 시청하고 요약·핵심 내용(시각 포함)을 추출한다. focus는 학습 주제."""
+def extract_video(video_id: str, focus: str, runtime: ToolRuntime, chapters: list[int] | None = None,
+                  windows: list[Window] | None = None) -> Command:
+    """검색 결과 영상에서 필요한 구간만 Gemini가 시청해 구간별 요약·핵심 내용(시각 포함)을 추출한다. focus는 학습 주제.
+    챕터가 있는 영상은 반드시 chapters(회차에 필요한 챕터 번호)로 고른다. 없는 영상은 windows(시작·끝 초, 구간당 최대 10분)로 고른다.
+    같은 영상의 구간은 한 번의 호출에 모아서 요청하고, 필요 없는 구간은 고르지 않는다(스레드당 분석 시간 한도가 있다)."""
     found = runtime.state["search_results"][video_id]
-    notes = gemini_extract(video_id, found["duration"], focus, found["title"])
-    spent = 0 if notes["cached"] else notes.get("tokens", 0)
-    return reply(runtime, {"video_id": video_id, "title": found["title"], **notes},
-                 extracted=[video_id], thread_tokens=spent)
+    plan = plan_windows(found, chapters, windows)
+    notes = extract_windows(video_id, found["title"], found["chapters"], plan, focus)
+    return reply(runtime, notes, extracted=[video_id],
+                 analyzed_seconds=notes["new_seconds"], thread_tokens=notes["tokens"])
 
 
 # --- curriculum / materials / calendar -----------------------------------------------------------------
