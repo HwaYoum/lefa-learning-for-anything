@@ -1,6 +1,5 @@
 """YouTube Data API v3 and Gemini video extraction. Both are paid, so extractions are cached on disk."""
 import json
-import math
 import re
 import time
 from html import unescape
@@ -90,19 +89,34 @@ def search_youtube(query):
     return sorted(videos, key=lambda v: not v["chapters"])  # videos with chapters first
 
 
+CLIP_SECONDS = 120  # a requested window is watched as clips this long, so the model's own clock stays accurate
+
+
 class KeyPoint(BaseModel):
-    offset: int = Field(ge=0, description="이 구간이 시작한 지점부터 센 초")
-    point: str = Field(description="그 시점에 설명되는 내용 한 문장(60자 안팎)")
+    at: int = Field(ge=0, description="영상 전체 기준 초(클립 라벨에 적힌 시작초 이상, 끝초 미만)")
+    label: str = Field(description="이 항목의 소제목(20자 안팎)")
+    detail: str = Field(description="이 시점에 영상이 말하거나 보여주는 구체적 내용 2~3문장: 동작의 순서, 용어, 수치, 강조한 이유를 포함")
+    quote: str = Field(description="이 시점에 들린 핵심 말을 짧게 그대로. 말이 없으면 화면에 보이는 것")
 
 
-class WindowNotes(BaseModel):
-    index: int = Field(ge=1, description="구간 번호")
-    summary: str = Field(description="이 구간의 요약 2문장 이내")
+class ClipNotes(BaseModel):
+    index: int = Field(ge=1, description="클립 번호")
+    summary: str = Field(description="이 클립의 요약 2문장 이내")
     key_points: list[KeyPoint]
 
 
 class VideoNotes(BaseModel):
-    windows: list[WindowNotes]
+    clips: list[ClipNotes]
+
+
+def split_clips(start, end):
+    clips, at = [], start
+    while at < end:
+        stop = min(at + CLIP_SECONDS, end)
+        stop = end if end - stop < 30 else stop  # never leave a tiny tail clip
+        clips.append((at, stop))
+        at = stop
+    return clips
 
 
 def cache_file(video_id):
@@ -120,7 +134,7 @@ def chapter_at(chapters, seconds):
 
 
 def extract_windows(video_id, title, chapters, windows, focus):
-    """Gemini watches the given (start, end) windows in ONE request. Windows seen before come from the disk cache."""
+    """Gemini watches the missing windows in ONE request, each cut into short clips. Seen windows come from the disk cache."""
     cache = load_cache(video_id)
     cache.update(title=title, chapters=chapters)
     missing = [w for w in windows if f"{w[0]}-{w[1]}" not in cache["windows"]]
@@ -130,38 +144,51 @@ def extract_windows(video_id, title, chapters, windows, focus):
         if not key:
             raise ProviderError("Gemini 영상", ".env에 GEMINI_API_KEY를 입력하세요.")
         model = env("GEMINI_VIDEO_MODEL") or env("GEMINI_MODEL", "gemini-3.5-flash-lite")
-        parts = [{"text": f"학습 주제 '{focus}'에 필요한 내용 중심으로 한국어로 정리하세요. 아래 각 구간마다 summary와 key_points를 만들고, "
-                          "key_points는 시간 순서대로 아주 세세하게 쓰세요: 설명하는 대상, 화제, 동작, 예시가 하나라도 바뀌면 곧바로 새 항목으로 나눕니다. "
-                          "개수 제한은 없습니다. 한 항목에는 한 가지 내용만 담습니다. 영상에서 실제로 들리거나 보이는 내용만 쓰고, 한 항목은 한 문장으로 짧게 씁니다. "
-                          "offset은 해당 구간이 시작한 지점부터 센 초입니다."}]
-        for n, (start, end) in enumerate(missing, 1):
+        clips = [(w, c) for w in missing for c in split_clips(*w)]
+        parts = [{"text": f"학습 주제 '{focus}'에 필요한 내용 중심으로 한국어로 정리하세요. 아래는 영상을 짧은 클립으로 나눈 것입니다. "
+                          "각 클립마다 summary와 key_points를 만드세요.\n"
+                          "- key_points는 시간 순서대로, 말하는 내용·설명 대상·동작·예시·시범 장면이 하나라도 바뀌면 새 항목으로 나눕니다. 개수 제한은 없습니다. "
+                          "설명이 이어지는 일반적인 클립이라면 8~12개 정도로 잘게 나누고, 인사·구독 요청처럼 학습 내용이 없는 부분은 한 항목으로 묶거나 생략하세요. "
+                          "항목 수를 채우려고 같은 내용을 반복하거나 영상에 없는 내용을 지어내지는 마세요. 실제로 들리고 보이는 것만 씁니다.\n"
+                          "- at은 영상 전체 기준 초입니다. 클립 라벨의 시작~끝 초 범위 안의 값만 쓰세요.\n"
+                          "- detail은 2~3문장으로 구체적으로(동작의 순서, 용어, 수치, 강조한 이유), quote는 실제로 들린 핵심 말을 짧게 그대로 적으세요."}]
+        for n, (_, (start, end)) in enumerate(clips, 1):
             label = chapter_at(chapters, start)
-            need = max(3, math.ceil((end - start) / 15))  # an explicit floor works far better than a vague "be detailed"
-            parts.append({"text": f"[구간 {n}] 영상의 {start}초~{end}초" + (f" (챕터: {label})" if label else "")
-                                  + f" — key_points는 최소 {need}개, 내용이 바뀔 때마다 더"})
+            parts.append({"text": f"[클립 {n}] 영상의 {start}초~{end}초 (길이 {end - start}초)" + (f" (챕터: {label})" if label else "")})
             parts.append({"fileData": {"fileUri": f"https://www.youtube.com/watch?v={video_id}", "mimeType": "video/mp4"},
                           "videoMetadata": {"startOffset": f"{start}s", "endOffset": f"{end}s"}})
         schema = {k: v for k, v in VideoNotes.model_json_schema().items() if k != "title"}
         response = request_json("Gemini 영상", "POST", f"{GOOGLE_API}/models/{model}:generateContent",
             headers={"x-goog-api-key": key}, timeout=300, json={
                 "contents": [{"role": "user", "parts": parts}],
-                "generationConfig": {"responseMimeType": "application/json", "responseJsonSchema": schema,
-                                     "mediaResolution": env("LEFA_VIDEO_RESOLUTION", "MEDIA_RESOLUTION_LOW"),
-                                     "maxOutputTokens": min(60000, 2000 + sum(e - s for s, e in missing) * 7)}  # ~420 tokens a minute of video, with headroom so the JSON is never cut off,
+                "generationConfig": {
+                    "responseMimeType": "application/json", "responseJsonSchema": schema,
+                    "mediaResolution": env("LEFA_VIDEO_RESOLUTION", "MEDIA_RESOLUTION_LOW"),
+                    # ~720 output tokens a minute of video, with headroom so the JSON is never cut off
+                    "maxOutputTokens": min(60000, 2000 + sum(e - s for s, e in missing) * 12)},
             })
         try:
             body = response["candidates"][0]["content"]["parts"]
             notes = VideoNotes.model_validate_json("".join(p.get("text", "") for p in body if not p.get("thought")))
-            by_index = {w.index: w for w in notes.windows}
-            if set(by_index) != set(range(1, len(missing) + 1)):
+            by_index = {c.index: c for c in notes.clips}
+            if set(by_index) != set(range(1, len(clips) + 1)):
                 raise ValueError
         except (KeyError, IndexError, ValueError):
-            raise ProviderError("Gemini 영상", "구간별 분석 응답을 받지 못했습니다.") from None
-        for n, (start, end) in enumerate(missing, 1):
-            w = by_index[n]
-            cache["windows"][f"{start}-{end}"] = {
-                "start": start, "end": end, "summary": w.summary,
-                "key_points": [{"seconds": start + min(p.offset, end - start), "point": p.point} for p in w.key_points]}
+            raise ProviderError("Gemini 영상", "클립별 분석 응답을 받지 못했습니다.") from None
+        built = {w: {"start": w[0], "end": w[1], "summary": [], "key_points": [], "dropped": 0} for w in missing}
+        for n, (window, (start, end)) in enumerate(clips, 1):
+            clip, seen = by_index[n], set()
+            built[window]["summary"].append(clip.summary)
+            for p in clip.key_points:
+                # a time outside the clip, or a repeated sentence, is the model making things up: drop it, never clamp it
+                if not start <= p.at < end or p.detail.strip() in seen or not p.detail.strip():
+                    built[window]["dropped"] += 1
+                    continue
+                seen.add(p.detail.strip())
+                built[window]["key_points"].append({"seconds": p.at, "label": p.label.strip(),
+                                                    "detail": p.detail.strip(), "quote": p.quote.strip()})
+        for window, entry in built.items():
+            cache["windows"][f"{window[0]}-{window[1]}"] = {**entry, "summary": " ".join(entry["summary"])}
         tokens = int(response.get("usageMetadata", {}).get("totalTokenCount", 0))
         cache_file(video_id).parent.mkdir(parents=True, exist_ok=True)
         cache_file(video_id).write_text(json.dumps(cache, ensure_ascii=False, indent=1), encoding="utf-8")

@@ -210,3 +210,25 @@ def test_video_chunk_ids_are_unique_when_summary_and_point_share_a_second(tmp_pa
         "start": 0, "end": 60, "summary": "요약", "key_points": [{"seconds": 0, "point": "시작"}, {"seconds": 30, "point": "중간"}]}}}), encoding="utf-8")
     ids = [c["id"] for c in video_chunks("abcdefghijk")]
     assert ids == ["abcdefghijk@0s", "abcdefghijk@30s"]
+
+
+def test_clips_cover_a_window_and_invented_times_are_dropped(monkeypatch):
+    import src.integrations.providers as providers
+    assert providers.split_clips(0, 385) == [(0, 120), (120, 240), (240, 385)]   # a tail under 30 seconds joins the last clip
+    assert providers.split_clips(100, 160) == [(100, 160)]
+    sent = {}
+
+    def fake(service, method, url, **kwargs):
+        sent.update(kwargs["json"])
+        point = lambda at, detail: {"at": at, "label": "라벨", "detail": detail, "quote": "말"}
+        clips = [{"index": 1, "summary": "첫", "key_points": [point(5, "A 설명"), point(5, "A 설명"), point(130, "범위 밖")]},
+                 {"index": 2, "summary": "둘", "key_points": [point(140, "B 설명")]}]
+        return {"candidates": [{"content": {"parts": [{"text": json.dumps({"clips": clips})}]}}], "usageMetadata": {"totalTokenCount": 7}}
+
+    monkeypatch.setenv("GEMINI_API_KEY", "k")
+    monkeypatch.setattr(providers, "request_json", fake)
+    notes = providers.extract_windows("abcdefghijk", "t", [], [(0, 200)], "x")
+    window = notes["windows"][0]
+    assert [(p["seconds"], p["detail"]) for p in window["key_points"]] == [(5, "A 설명"), (140, "B 설명")]  # the second clip starts at 120
+    assert window["dropped"] == 2 and window["summary"] == "첫 둘"
+    assert sum(1 for part in sent["contents"][0]["parts"] if "videoMetadata" in part) == 2   # one request, two clips
