@@ -6,7 +6,8 @@ from pydantic import BaseModel, Field
 class Goal(BaseModel):
     title: str = Field(min_length=1, max_length=180)
     level: str = Field(min_length=1, max_length=100)
-    days: int = Field(ge=1, le=60)
+    days: int = Field(ge=1, le=365)
+    lesson_count: int | None = Field(default=None, ge=1, le=60)
     topics: list[str] = Field(min_length=1, max_length=10)
     search_query: str = Field(min_length=1, max_length=200)
 
@@ -31,11 +32,34 @@ class Curriculum(BaseModel):
     lessons: list[PlannedLesson] = Field(min_length=1, max_length=60)
 
 
+class OutlineLesson(BaseModel):
+    title: str = Field(min_length=1, max_length=180)
+    objective: str = Field(min_length=1, max_length=500)
+    summary: str = Field(min_length=1, max_length=300)
+    estimated_minutes: int = Field(ge=1, le=720)
+
+
+class Outline(BaseModel):
+    lessons: list[OutlineLesson] = Field(min_length=1, max_length=60)
+
+
+class LessonSources(BaseModel):
+    lesson_id: str
+    segment_ids: list[str] = Field(max_length=8)
+
+
+class CurriculumSources(BaseModel):
+    lessons: list[LessonSources] = Field(min_length=1, max_length=60)
+
+
 class LessonContent(BaseModel):
     lesson_id: str
     notes: list[str] = Field(min_length=1, max_length=8)
     practice: str = Field(min_length=1, max_length=1000)
     recap_question: str = Field(min_length=1, max_length=500)
+    reading_minutes: int = Field(ge=1, le=720)
+    practice_minutes: int = Field(ge=1, le=720)
+    next_step: str = Field(default="", max_length=500)
 
 
 class Content(BaseModel):
