@@ -243,3 +243,21 @@ def test_clip_relative_times_are_shifted_not_dropped(monkeypatch):
     monkeypatch.setattr(providers, "request_json", lambda *a, **k: {"candidates": [{"content": {"parts": [{"text": json.dumps({"clips": clips})}]}}]})
     window = providers.extract_windows("abcdefghijk", "t", [], [(300, 540)], "x")["windows"][0]
     assert [p["seconds"] for p in window["key_points"]] == [310, 435] and window["dropped"] == 0   # 15 in clip 2 (420-540) means 420+15
+
+
+def test_topics_and_progress_live_in_sqlite(tmp_path, monkeypatch):
+    from src.integrations import sqlite_mcp as mcp
+    monkeypatch.setenv("LEFA_TOPICS_DIR", str(tmp_path / "topics"))
+    monkeypatch.setenv("LEFA_PROGRESS_DB", str(tmp_path / "p.sqlite3"))
+    assert mcp.list_topics() == {"topics": []}
+    (tmp_path / "topics/asyncio").mkdir(parents=True)
+    (tmp_path / "topics/asyncio/curriculum.json").write_text(json.dumps(CURRICULUM), encoding="utf-8")
+    assert mcp.list_topics() == {"topics": []}                       # a folder alone is not a registered topic
+    mcp.register_topic("asyncio", "비동기")
+    assert mcp.list_topics()["topics"][0]["lessons_done"] == 0
+    assert mcp.mark_lesson_done("asyncio", "lesson-01")["completed"] == ["lesson-01"]
+    assert mcp.mark_lesson_done("asyncio", "lesson-01")["completed"] == ["lesson-01"]   # idempotent
+    assert "error" in mcp.mark_lesson_done("asyncio", "lesson-99") and "error" in mcp.mark_lesson_done("nope", "lesson-01")
+    assert mcp.list_topics()["topics"][0]["lessons_done"] == 1
+    (tmp_path / "topics/asyncio/curriculum.json").parent.mkdir(exist_ok=True)
+    assert policies.check_tool("mark_lesson_done", {"topic": "asyncio", "lesson_id": "lesson-99"}, {})

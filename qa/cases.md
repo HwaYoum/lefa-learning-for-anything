@@ -32,6 +32,7 @@ Studio 위치 안내: **Graph 모드**에서 노드를 클릭하면 입출력과
 | ID | 입력 | 기대 결과 | 확인할 곳 | 실제 결과 |
 |---|---|---|---|---|
 | 3-1 (내부) | 1-1, 1-2 사례를 그대로 실행 | 응답의 "5회차 중 2회차 완료" 등 숫자가 MCP 반환값(`lessons_total`, `lessons_done`, `next_lesson_id`)과 일치 | tools 노드의 ToolMessage JSON | |
+| 3-3 (내부 쓰기) | 새 토픽을 승인해 저장(7-3 방식 또는 시나리오 10)한 뒤: `list_topics` → 그 토픽이 보임. 입력: asyncio-basics lesson-03 끝냈어 | `mark_lesson_done(topic, lesson_id)` 호출(승인 없음) → `topic_progress`에서 `completed`에 lesson-03 추가, `lessons_done == 3`. 없는 회차(lesson-99)는 `tool_audit` 거절 | `progress.sqlite3`의 `topics`·`progress` 행, state `progress` | |
 | 3-2 (외부) 💰 | 사전: `uv run python -m qa.seed`, 2-1 실행, `uv run python -m src.integrations.oauth`. 입력: asyncio-basics lesson-03, lesson-04 자료가 만들어졌어. 캘린더에 등록해줘 | 날짜·시각을 되묻지 않고 **한 번만** HITL에서 멈춤. 카드에 `오늘 15:00(지났으면 내일), 하루 건너` 일정이 표시됨 → approve → Google Calendar에 `[Lefa] 파이썬 asyncio 기초 · …` 일정 2건 | state `events[0].event_id`, Google Calendar(확인 후 직접 삭제) | |
 
 ## 4. 모델 가드레일 — 정상 허용, 위반 차단 (판정: Ollama)
