@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { BookOpen, Check, ChevronLeft, ChevronRight, Clock3, Sparkles } from 'lucide-react'
+import { ArrowDownRight, ArrowRight, BookOpen, Check, ChevronLeft, ChevronRight, Clock3, Sparkles } from 'lucide-react'
 import type { Course, LessonCard } from './api'
 import { Dudu } from './Dudu'
 import { initialLessonIndex } from './learning'
@@ -50,7 +50,7 @@ export function EmptyHome() {
   )
 }
 
-export function Home({ course }: { course: Course }) {
+export function Home({ course, onLesson }: { course: Course; onLesson: (id: string) => void }) {
   const [index, setIndex] = useState(() => initialLessonIndex(course))
   const count = course.lessons.length
   const completed = new Set(course.completed)
@@ -105,6 +105,9 @@ export function Home({ course }: { course: Course }) {
                   <LessonMeta lesson={lesson} />
                   <h3>{lesson.title}</h3>
                   {lesson.summary && <p>{lesson.summary}</p>}
+                  <button className={next ? 'lesson-link lesson-link--next' : 'lesson-link'} onClick={() => onLesson(lesson.lesson_id)} aria-label={`${lesson.title} ${done ? '복습하기' : '회차 열기'}`}>
+                    {done ? '복습하기' : next ? '학습 시작' : '회차 열기'} {next ? <ArrowRight size={17} /> : <ArrowDownRight size={17} />}
+                  </button>
                 </article>
               )
             })}

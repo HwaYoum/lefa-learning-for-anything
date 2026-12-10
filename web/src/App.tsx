@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState } from 'react'
 import { BookOpen, Folder, House } from 'lucide-react'
 import { api } from './api'
-import type { Course, CourseItem } from './api'
+import type { Course, CourseItem, Lesson } from './api'
 import { EmptyHome, Home } from './Home'
+import { LessonViewer } from './LessonViewer'
 
 type Route = { courseId?: string; lessonId?: string }
 type Load<T> = { data?: T; error?: string }
@@ -64,9 +65,13 @@ export function App() {
   const courses = useResource(api.courses)
   const list = courses.data?.courses ?? []
   const selected = (list.some((course) => course.course_id === route.courseId) ? route.courseId : list[0]?.course_id)
+  const lessonId = selected === route.courseId ? route.lessonId : undefined
   const loadCourse = useCallback((signal: AbortSignal) => api.course(selected!, signal), [selected])
+  const loadLesson = useCallback((signal: AbortSignal) => api.lesson(selected!, lessonId!, signal), [selected, lessonId])
   const course = useResource<Course>(loadCourse, Boolean(selected))
+  const lesson = useResource<Lesson>(loadLesson, Boolean(lessonId))
   const courseData = course.data?.course_id === selected ? course.data : undefined
+  const lessonData = lesson.data?.lesson_id === lessonId ? lesson.data : undefined
 
   const navigate = useCallback((target: Route, replace = false) => {
     const updated = new URL(window.location.href)
@@ -93,16 +98,29 @@ export function App() {
     navigate({ courseId: id })
   }
 
+  function complete(updated: Course) {
+    const current = readRoute()
+    if (updated.course_id === (current.courseId ?? list[0]?.course_id)) {
+      course.replace(updated)
+      if (current.lessonId === lessonId) navigate({ courseId: updated.course_id }, true)
+    }
+  }
 
   return (
     <div className="app-layout">
       <a className="skip-link" href="#main-content">본문으로 이동</a>
-      <Sidebar courses={list} selected={selected} lessonOpen={false} onProject={showProject} />
-      <main id="main-content" className="main-content" tabIndex={-1}>
+      <Sidebar courses={list} selected={selected} lessonOpen={Boolean(lessonId)} onProject={showProject} />
+      <main id="main-content" className={lessonId ? 'main-content main-content--lesson' : 'main-content'} tabIndex={-1}>
         {!courses.data ? <Loading error={courses.error} retry={courses.retry} /> :
           !selected ? <EmptyHome /> :
           !courseData ? <Loading error={course.error} retry={course.retry} /> :
-          <Home course={courseData} key={courseData.course_id + ':' + courseData.version} />}
+          lessonId ? (
+            <LessonViewer
+              key={selected + ':' + lessonId} course={courseData} lesson={lessonData}
+              onBack={() => showProject(selected)} onComplete={complete}
+              loading={<Loading error={lesson.error} retry={lesson.retry} />}
+            />
+          ) : <Home course={courseData} key={courseData.course_id + ':' + courseData.version + ':' + courseData.completed.join('|')} onLesson={(id) => navigate({ courseId: selected, lessonId: id })} />}
       </main>
     </div>
   )
