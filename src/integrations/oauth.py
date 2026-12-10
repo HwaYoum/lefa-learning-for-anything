@@ -6,12 +6,18 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from urllib.parse import parse_qs, urlencode, urlsplit
 
+from ..config import data_dir, env
 from .connections import CALENDAR_SCOPES, TOKEN_URL
 from .providers import ProviderError, request_json
 
 
-def authorize_calendar(calendar):
-    client_id, client_secret = calendar.credentials()
+def authorize_calendar():
+    from dotenv import load_dotenv
+
+    load_dotenv()
+    client_id, client_secret = env("LEFA_CALENDAR_CLIENT_ID"), env("LEFA_CALENDAR_CLIENT_SECRET")
+    if not client_id or not client_secret:
+        raise ProviderError("Google Calendar OAuth", ".env에 Client ID와 Secret을 입력하세요.")
     state = secrets.token_urlsafe(32)
     verifier = secrets.token_urlsafe(64)
     challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
@@ -54,5 +60,11 @@ def authorize_calendar(calendar):
     })
     if "refresh_token" not in result:
         raise ProviderError("Google Calendar OAuth", "오프라인 액세스 토큰을 받지 못했습니다.")
-    calendar.token_file.parent.mkdir(parents=True, exist_ok=True)
-    calendar.token_file.write_text(json.dumps({"refresh_token": result["refresh_token"]}), encoding="utf-8")
+    token_file = data_dir() / "calendar-oauth.json"
+    token_file.parent.mkdir(parents=True, exist_ok=True)
+    token_file.write_text(json.dumps({"refresh_token": result["refresh_token"]}), encoding="utf-8")
+
+
+if __name__ == "__main__":
+    authorize_calendar()
+    print("Google Calendar 인증을 저장했습니다.")

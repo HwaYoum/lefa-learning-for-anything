@@ -1,24 +1,18 @@
-import json
 import os
 from pathlib import Path
 
-PROMPTS = json.loads(Path(__file__).with_name("prompts.json").read_text(encoding="utf-8"))
 
-
-def env_value(name):
-    value = os.getenv(name)
-    if value is None and name.startswith("LEFA_"):
-        return os.getenv("PIUM_" + name.removeprefix("LEFA_"))
-    return value
+def env(name, default=""):
+    return (os.getenv(name) or default).strip()
 
 
 def data_dir():
-    configured = env_value("LEFA_DATA_DIR")
-    if configured is not None:
-        return Path(configured)
+    return Path(env("LEFA_DATA_DIR", ".lefa"))
 
-    current = Path(".lefa")
-    legacy = Path(".pium")
-    if not current.exists() and legacy.is_dir():
-        return legacy
-    return current
+
+def topics_dir():
+    return data_dir() / "topics"
+
+
+def progress_db():
+    return data_dir() / "progress.sqlite3"
