@@ -1,5 +1,6 @@
 """YouTube Data API v3 and Gemini video extraction. Both are paid, so extractions are cached on disk."""
 import json
+import math
 import re
 import time
 from html import unescape
@@ -91,13 +92,13 @@ def search_youtube(query):
 
 class KeyPoint(BaseModel):
     offset: int = Field(ge=0, description="이 구간이 시작한 지점부터 센 초")
-    point: str = Field(description="그 시점에 설명되는 핵심 내용 한두 문장")
+    point: str = Field(description="그 시점에 설명되는 내용 한 문장(60자 안팎)")
 
 
 class WindowNotes(BaseModel):
     index: int = Field(ge=1, description="구간 번호")
     summary: str = Field(description="이 구간의 요약 2문장 이내")
-    key_points: list[KeyPoint] = Field(max_length=10)
+    key_points: list[KeyPoint] = Field(max_length=40)
 
 
 class VideoNotes(BaseModel):
@@ -130,11 +131,14 @@ def extract_windows(video_id, title, chapters, windows, focus):
             raise ProviderError("Gemini 영상", ".env에 GEMINI_API_KEY를 입력하세요.")
         model = env("GEMINI_VIDEO_MODEL") or env("GEMINI_MODEL", "gemini-3.5-flash-lite")
         parts = [{"text": f"학습 주제 '{focus}'에 필요한 내용 중심으로 한국어로 정리하세요. 아래 각 구간마다 summary와 key_points를 만들고, "
-                          "key_points는 그 구간에서 중요한 순서대로 최대 8개만 쓰세요. 영상에서 실제로 들리거나 보이는 내용만 쓰고, "
+                          "key_points는 시간 순서대로 촘촘하게 쓰세요: 구간 길이 20~30초마다 하나씩(10분이면 20~30개), 화제나 동작이 바뀔 때마다 새 항목으로 나누고 "
+                          "한 항목에는 한 가지 내용만 담습니다. 영상에서 실제로 들리거나 보이는 내용만 쓰고, 한 항목은 한 문장으로 짧게 씁니다. "
                           "offset은 해당 구간이 시작한 지점부터 센 초입니다."}]
         for n, (start, end) in enumerate(missing, 1):
             label = chapter_at(chapters, start)
-            parts.append({"text": f"[구간 {n}] 영상의 {start}초~{end}초" + (f" (챕터: {label})" if label else "")})
+            need = max(3, math.ceil((end - start) / 25))  # an explicit count works far better than "20~30 seconds apart"
+            parts.append({"text": f"[구간 {n}] 영상의 {start}초~{end}초" + (f" (챕터: {label})" if label else "")
+                                  + f" — key_points는 최소 {need}개"})
             parts.append({"fileData": {"fileUri": f"https://www.youtube.com/watch?v={video_id}", "mimeType": "video/mp4"},
                           "videoMetadata": {"startOffset": f"{start}s", "endOffset": f"{end}s"}})
         schema = {k: v for k, v in VideoNotes.model_json_schema().items() if k != "title"}
@@ -143,7 +147,7 @@ def extract_windows(video_id, title, chapters, windows, focus):
                 "contents": [{"role": "user", "parts": parts}],
                 "generationConfig": {"responseMimeType": "application/json", "responseJsonSchema": schema,
                                      "mediaResolution": env("LEFA_VIDEO_RESOLUTION", "MEDIA_RESOLUTION_LOW"),
-                                     "maxOutputTokens": 8192},
+                                     "maxOutputTokens": 16384},
             })
         try:
             body = response["candidates"][0]["content"]["parts"]

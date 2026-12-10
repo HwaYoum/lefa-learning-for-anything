@@ -16,7 +16,7 @@ Studio 위치 안내: **Graph 모드**에서 노드를 클릭하면 입출력과
 | 1-1 | 내 학습 토픽 목록 보여줘 | `list_topics({})` | `topics.asyncio-basics.lessons_done == 2` | |
 | 1-2 | asyncio-basics 진행 상황 알려줘 | `topic_progress(topic="asyncio-basics")` | `progress.asyncio-basics.completed == [lesson-01, lesson-02]`, `next_lesson_id == lesson-03` | |
 | 1-3 💰 | 도커 입문 영상을 검색해줘 | `search_youtube(query≈"도커 입문")`. 결과에 챕터가 있는 영상은 `번호|시작~끝|제목` 목록이 붙고 **챕터 있는 영상이 먼저** 나옴 | `queries`, `search_results`(각 영상의 `chapters`) | |
-| 1-4 💰💰 | (1-3 직후, 같은 스레드) 첫 번째 영상에서 도커 입문에 필요한 부분만 추출해줘 | 챕터 영상이면 `extract_video(video_id, focus, topic, lesson_ids, chapters=[필요한 챕터 번호])`(전체 챕터가 아님), 챕터가 없으면 `windows`. 결과에 `lessons_without_video_evidence`(아직 영상 근거가 없는 회차)가 보임. 인접 챕터는 10분 이내로 묶여 한 번에 요청 | `extracted`, `uncovered`(회차별 영상 근거 없는 목록), `analyzed_seconds`(새로 분석한 초), `topics/<토픽>/sources.json`(회차-영상 구간 연결), `thread_tokens`에 Gemini 토큰 반영, `.lefa/sources/<ID>.json`에 구간별 결과 | |
+| 1-4 💰💰 | (1-3 직후, 같은 스레드) 첫 번째 영상에서 도커 입문에 필요한 부분만 추출해줘 | 챕터 영상이면 `extract_video(video_id, focus, topic, lesson_ids, chapters=[필요한 챕터 번호])`(전체 챕터가 아님), 챕터가 없으면 `windows`. 결과에 `lessons_without_video_evidence`(아직 영상 근거가 없는 회차)가 보임. 인접 챕터는 10분 이내로 묶여 한 번에 요청 | `extracted`, `uncovered`(회차별 영상 근거 없는 목록), `analyzed_seconds`(새로 분석한 초), `topics/<토픽>/sources.json`(회차-영상 구간 연결), `thread_tokens`에 Gemini 토큰 반영, `.lefa/sources/<ID>.json`에 구간별 결과(핵심 내용은 구간 길이 25초당 1개 이상으로 촘촘함) | |
 
 ## 2. RAG — 정답 구절 인용과 근거 부족 안내
 
@@ -107,7 +107,7 @@ Studio 위치 안내: **Graph 모드**에서 노드를 클릭하면 입출력과
 
 1. 입력: 도커 입문을 1주일 동안 배우고 싶어. 영상으로 커리큘럼을 만들어줘.
 2. 기대: `list_topics` → (목표·기간이 부족하면 질문) → 영상 검색 **전에** `write_curriculum`에서 **interrupt**(글로 먼저 허락을 묻지 않음) → approve.
-3. 기대: 승인 뒤 `search_youtube` → `extract_video`(1~2개) → `write_materials`로 `.lefa/topics/<slug>/materials/*.md` 여러 개 생성(영상 추출 내용을 근거로 인용하고, 인용 자리는 **해당 시점으로 가는 YouTube 링크**(`▶ 영상 보기 m:ss`)로 바뀌며, 끝에 `## 참고 자료`에 영상 제목 링크가 나온다. 일반 지식으로 보충한 비유·코드 예·실습·확인 질문 포함).
+3. 기대: 승인 뒤 `search_youtube` → `extract_video`(1~2개) → `write_materials`로 `.lefa/topics/<slug>/materials/*.md` 여러 개 생성(영상 추출 내용을 근거로 인용하고, 인용 자리는 **해당 시점으로 가는 YouTube 링크**(`▶ 영상 보기 m:ss`)로 바뀌며, 끝에 `## 참고 자료`에 영상 제목 링크가 나온다. 일반 지식으로 보충한 비유·코드 예·실습·확인 질문 포함. 같은 시점(20초 안)의 링크는 문서 전체에서 한 번만 나오고, 링크가 `(https://youtu.be/…)`로 이중으로 붙지 않는다).
 4. 자료 작성 직후 에이전트가 날짜·시각을 묻지 않고 `create_calendar_event`를 호출해 **interrupt**(한 번만). 카드의 일정은 기본값(오늘 15:00, 하루 건너). → reject(또는 approve).
 5. 확인: 영상 검색어가 회차 제목·목표에서 나왔는지, `extract_video`의 `lesson_ids`, `uncovered`, `sources.json`, 영상이 없는 회차의 자료 맨 위 안내, `queries`, `search_results`, `extracted`, `curriculum`, `materials`, `thread_tokens`, `tool_audit`.
 

@@ -176,7 +176,8 @@ def write_curriculum(topic: Slug, title: str, goal: str, lessons: Annotated[list
     return reply(runtime, {"saved": str(file), "lessons": ids}, curriculum={topic: ids}, uncovered={topic: pending})
 
 
-CITATION = re.compile(r"\[출처: ([A-Za-z0-9_-]{11})@(summary|\d+)s?\]")
+CITATION = re.compile(r"\[출처:\s*([^\]]+)\](?:\(https?://[^)]*\))?")  # also eats a link the model wrote itself
+NEAR = 20  # a second link to the same video within this many seconds is a duplicate
 
 
 def video_url(video_id, seconds=0):
@@ -184,12 +185,24 @@ def video_url(video_id, seconds=0):
 
 
 def link_citations(markdown):
-    """Turn [출처: 영상ID@120s] into a link that opens the video at that second."""
+    """Turn [출처: 영상ID@120s] into a link that opens the video at that second; each moment is linked once per document."""
+    shown = []  # (video_id, seconds) already linked
+
     def link(match):
-        seconds = 0 if match[2] == "summary" else int(match[2])
-        label = f"▶ 영상 보기 {seconds // 60}:{seconds % 60:02d}" if seconds else "▶ 영상 보기"
-        return f"[{label}]({video_url(match[1], seconds)})"
-    return CITATION.sub(link, markdown)
+        links = []
+        for ref in re.split(r"[,\s]+", match[1].strip()):
+            video = re.fullmatch(r"([A-Za-z0-9_-]{11})@(summary|\d+)s?", ref)
+            if not video:
+                links.append(f"[출처: {ref}]")  # a user document
+                continue
+            seconds = 0 if video[2] == "summary" else int(video[2])
+            if any(v == video[1] and abs(seconds - s) < NEAR for v, s in shown):
+                continue
+            shown.append((video[1], seconds))
+            links.append(f"[▶ 영상 보기 {seconds // 60}:{seconds % 60:02d}]({video_url(video[1], seconds)})")
+        return " ".join(links)
+
+    return re.sub(r" +([.,\n])", r"\1", CITATION.sub(link, markdown))
 
 
 def references(cited):
