@@ -10,7 +10,7 @@ from ..config import data_dir, env
 
 GOOGLE_API = "https://generativelanguage.googleapis.com/v1beta"
 VIDEO_ID = re.compile(r"[A-Za-z0-9_-]{11}")
-MAX_EXTRACT_SECONDS = 600  # ponytail: only the first 10 minutes are analysed to cap cost
+MAX_EXTRACT_SECONDS = 300  # ponytail: only the first 5 minutes (~27k Gemini tokens) are analysed to cap cost
 
 
 class ProviderError(RuntimeError):

@@ -1,4 +1,5 @@
 """Policies as one middleware: before_model (budget), after_model (guardrail + HITL + token count), wrap_tool_call."""
+import asyncio
 import json
 from datetime import datetime
 from typing import Any, Literal
@@ -94,6 +95,9 @@ class LefaPolicy(AgentMiddleware[LefaState, LefaContext]):
     def wrap_model_call(self, request, handler):  # the model is chosen per run in Studio's context panel
         return handler(request.override(model=get_model(provider(request.runtime))))
 
+    async def awrap_model_call(self, request, handler):  # `langgraph dev` runs the graph asynchronously
+        return await handler(request.override(model=get_model(provider(request.runtime))))
+
     @hook_config(can_jump_to=["end"])
     def before_model(self, state, runtime):
         if state.get("thread_tokens", 0) >= token_budget(runtime):
@@ -126,12 +130,22 @@ class LefaPolicy(AgentMiddleware[LefaState, LefaContext]):
     def wrap_tool_call(self, request, handler):
         call = request.tool_call
         reason = check_tool(call["name"], call["args"], request.state)
-        if reason:
-            message = ToolMessage(f"거절됨: {reason}", tool_call_id=call["id"], name=call["name"], status="error")
-            return Command(update={"messages": [message], "tool_audit": [{"tool": call["name"], "executed": False, "reason": reason}]})
-        result = handler(request)
-        failed = isinstance(result, ToolMessage) and result.status == "error"
-        entry = {"tool": call["name"], "executed": not failed, **({"reason": str(result.content)[:200]} if failed else {})}
-        if isinstance(result, Command):
-            return Command(update={**result.update, "tool_audit": [entry]}, goto=result.goto, graph=result.graph)
-        return Command(update={"messages": [result], "tool_audit": [entry]})
+        return rejected(call, reason) if reason else audited(call, handler(request))
+
+    async def awrap_tool_call(self, request, handler):
+        call = request.tool_call
+        reason = await asyncio.to_thread(check_tool, call["name"], call["args"], request.state)  # reads files
+        return rejected(call, reason) if reason else audited(call, await handler(request))
+
+
+def rejected(call, reason):
+    message = ToolMessage(f"거절됨: {reason}", tool_call_id=call["id"], name=call["name"], status="error")
+    return Command(update={"messages": [message], "tool_audit": [{"tool": call["name"], "executed": False, "reason": reason}]})
+
+
+def audited(call, result):
+    failed = isinstance(result, ToolMessage) and result.status == "error"
+    entry = {"tool": call["name"], "executed": not failed, **({"reason": str(result.content)[:200]} if failed else {})}
+    if isinstance(result, Command):
+        return Command(update={**result.update, "tool_audit": [entry]}, goto=result.goto, graph=result.graph)
+    return Command(update={"messages": [result], "tool_audit": [entry]})
