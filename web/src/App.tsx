@@ -1,0 +1,109 @@
+import { useCallback, useEffect, useState } from 'react'
+import { BookOpen, Folder, House } from 'lucide-react'
+import { api } from './api'
+import type { Course, CourseItem } from './api'
+import { EmptyHome, Home } from './Home'
+
+type Route = { courseId?: string; lessonId?: string }
+type Load<T> = { data?: T; error?: string }
+
+function readRoute(): Route {
+  const search = new URLSearchParams(window.location.search)
+  return { courseId: search.get('course') ?? undefined, lessonId: search.get('lesson') ?? undefined }
+}
+
+function useResource<T>(load: (signal: AbortSignal) => Promise<T>, active = true) {
+  const [state, setState] = useState<Load<T>>({})
+  const [attempt, setAttempt] = useState(0)
+  useEffect(() => {
+    const controller = new AbortController()
+    setState({})
+    if (active) {
+      load(controller.signal).then(
+        (data) => { if (!controller.signal.aborted) setState({ data }) },
+        () => { if (!controller.signal.aborted) setState({ error: '정보를 불러오지 못했어요.' }) },
+      )
+    }
+    return () => controller.abort()
+  }, [active, attempt, load])
+  return { ...state, retry: () => setAttempt((value) => value + 1), replace: (data: T) => setState({ data }) }
+}
+
+function Loading({ error, retry }: { error?: string; retry: () => void }) {
+  return error ? (
+    <div className="load-state" role="alert"><p>{error}</p><button className="secondary-button" onClick={retry}>다시 시도</button></div>
+  ) : <p className="load-state" role="status">불러오는 중…</p>
+}
+
+function Sidebar({ courses, selected, lessonOpen, onProject }: {
+  courses: CourseItem[]
+  selected?: string
+  lessonOpen: boolean
+  onProject: (courseId?: string) => void
+}) {
+  return (
+    <aside className="sidebar">
+      <button className="brand" onClick={() => onProject(selected)} aria-label="Lefa 학습 홈">
+        <span className="brand-mark"><BookOpen aria-hidden="true" size={23} strokeWidth={2.3} /></span>Lefa
+      </button>
+      <nav className="sidebar-nav" aria-label="학습 공간">
+        <button className={!lessonOpen ? 'nav-home nav-home--active' : 'nav-home'} onClick={() => onProject(selected)}><House size={19} aria-hidden="true" /> 학습 홈</button>
+        <h2>프로젝트</h2>
+        {courses.map((course) => (
+          <button key={course.course_id} className="project-button" aria-current={course.course_id === selected ? 'true' : undefined} onClick={() => onProject(course.course_id)}>
+            <Folder aria-hidden="true" size={18} /><span>{course.title}</span>
+          </button>
+        ))}
+      </nav>
+    </aside>
+  )
+}
+
+export function App() {
+  const [route, setRoute] = useState(readRoute)
+  const courses = useResource(api.courses)
+  const list = courses.data?.courses ?? []
+  const selected = (list.some((course) => course.course_id === route.courseId) ? route.courseId : list[0]?.course_id)
+  const loadCourse = useCallback((signal: AbortSignal) => api.course(selected!, signal), [selected])
+  const course = useResource<Course>(loadCourse, Boolean(selected))
+  const courseData = course.data?.course_id === selected ? course.data : undefined
+
+  const navigate = useCallback((target: Route, replace = false) => {
+    const updated = new URL(window.location.href)
+    if (target.courseId) updated.searchParams.set('course', target.courseId)
+    else updated.searchParams.delete('course')
+    if (target.lessonId) updated.searchParams.set('lesson', target.lessonId)
+    else updated.searchParams.delete('lesson')
+    if (updated.href !== window.location.href) {
+      window.history[replace ? 'replaceState' : 'pushState'](null, '', updated)
+    }
+    setRoute(target)
+    window.scrollTo(0, 0)
+  }, [])
+
+  useEffect(() => {
+    const restore = () => setRoute(readRoute())
+    window.addEventListener('popstate', restore)
+    return () => window.removeEventListener('popstate', restore)
+  }, [])
+
+
+
+  function showProject(id?: string) {
+    navigate({ courseId: id })
+  }
+
+
+  return (
+    <div className="app-layout">
+      <a className="skip-link" href="#main-content">본문으로 이동</a>
+      <Sidebar courses={list} selected={selected} lessonOpen={false} onProject={showProject} />
+      <main id="main-content" className="main-content" tabIndex={-1}>
+        {!courses.data ? <Loading error={courses.error} retry={courses.retry} /> :
+          !selected ? <EmptyHome /> :
+          !courseData ? <Loading error={course.error} retry={course.retry} /> :
+          <Home course={courseData} key={courseData.course_id + ':' + courseData.version} />}
+      </main>
+    </div>
+  )
+}
