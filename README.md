@@ -97,7 +97,7 @@ uv run langgraph dev --no-reload --allow-blocking
 - Assistant 설정(Context)에서 `provider`(`hai`/`ollama`)와 `token_budget`을 실행마다 바꿀 수 있습니다.
 - 중단(interrupt)이 나오면 resume 입력에 `{"decisions": [{"type": "approve"}]}` 또는 `{"decisions": [{"type": "reject", "message": "이유"}]}`를 넣습니다.
 
-시험사례와 기대값은 [qa/cases.md](qa/cases.md)에 기능 번호(1~10)별로 있습니다. **YouTube·Gemini·HAI는 실비용이 발생**하므로 💰 표시 사례만 필요할 때 실행하세요.
+시험사례와 기대값은 [qa/cases.md](qa/cases.md)에 기능 2~8번 각 1건씩, 실행 순서와 확인 방법이 함께 있습니다. **HAI·Google 호출은 실비용이 발생**하므로 💰 표시 시험만 필요할 때 실행하세요.
 
 ## 비용 없는 점검
 
