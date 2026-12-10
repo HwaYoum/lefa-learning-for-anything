@@ -6,15 +6,15 @@
 
 **기술** — 현재의 LangGraph·SQLite·MCP를 사용한다. 웹 구현은 FastAPI와 React·TypeScript를 제안한다. 초기 배포 범위는 로컬 단일 사용자다.
 
-## 재개 위치
+## 구현 및 검증 상태
 
-2026-12-10 KST에 사용자 요청 범위인 **이슈 8의 Studio 검증까지 마쳤다.** 다음 개발 작업은 사용자 지시에 따라 이슈 9부터 이어간다. [에이전트 워크플로우·BT와 확정 요구사항](../../agent-design.md)
+2026-12-10 KST에 **이슈 13의 웹 통합 검증까지 마쳤다.** 마지막 브랜치는 `codex/test/learning-web-e2e`다. [에이전트 워크플로우·BT와 확정 요구사항](../../agent-design.md)
 
 - **이슈 1–7** — 기준 테스트, 조사 도구 경계, 과정·회차 형식, 의도 모델, 조사 전 승인, 영상 안전 결정, 생성·수정 하네스를 로컬 이슈 브랜치에 기록했다. 이 변경의 현재 기준은 `codex/feat/learning-harness` 브랜치다.
 - **이슈 8** — `codex/test/studio-harness-qa` 브랜치에서 Studio `lefa` 그래프의 정상·차단 분기, HITL 재개, 중복 승인과 일정 요청을 확인했다. 실제 Ollama 구조화 도구 호출, pytest 39개와 Node 영상 프로브 8개 결과를 [백엔드 검증 기록](../../backend-qa.md)에 남겼다. [GitHub 이슈 #8](https://github.com/HwaYoum/lefa-learning-for-anything/issues/8)
-- **이슈 9–12** — API와 웹 초안은 기존 하네스 worktree에 있다. 재개할 때 이슈 8 브랜치의 검증 완료 상태를 기준으로, API 초안 `src/api.py`·`pyproject.toml`·`uv.lock`·`tests/test_api.py`와 웹 초안 `web/`을 각 이슈에서 검토하고 개별 검증·커밋한다.
-- **이슈 13** — API와 웹을 연결한 뒤 생성→수강→완료→수정으로 이어지는 테스트를 실행한다. 날짜 요청 유무, 승인 중 새로고침, 중복 승인, 영상 재생 불가, 기존 진도 보존을 포함한다.
-- **작업 위치** — 이슈 8 검증은 `C:/Users/YJH/.codex/worktrees/lefa-studio-qa/lefa-learning-for-anything`에서 수행했다. API와 웹 초안은 `C:/Users/YJH/.codex/worktrees/lefa-issues/lefa-learning-for-anything`에 보존했다. GitHub 이슈 번호는 이 문서의 순서와 동일한 #1–#13이다.
+- **이슈 9–12** — FastAPI, 프로젝트별 학습 홈과 두두, YouTube·Markdown 수업 화면, 요청 오버레이를 각각 이슈 브랜치에 커밋했다.
+- **이슈 13** — Edge에서 생성→수강→완료→수정을 확인했다. 날짜 요청 유무와 프로젝트 전환, 승인 중 새로고침, 중복 승인, 영상 재생 불가, 기존 진도 보존을 포함했다. [웹 검증 및 로컬 실행](../../web-qa.md)
+- **작업 위치** — 웹 브랜치들은 `C:/Users/YJH/.codex/worktrees/lefa-issues/lefa-learning-for-anything`에서 작업했다. GitHub 이슈 번호는 이 문서의 순서와 동일한 #1–#13이다.
 
 CLI에서 권장 수강 시작일은 `--start-date`로 지정하고, 실제 Google Calendar 쓰기는 `--calendar`를 별도로 지정한 뒤 승인한다.
 
