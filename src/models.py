@@ -8,7 +8,8 @@ DEFAULT_OLLAMA = "qwen3:4b-instruct-2507-q4_K_M"
 
 
 def context_value(runtime, key, default):
-    return (getattr(runtime, "context", None) or {}).get(key) or default
+    value = (getattr(runtime, "context", None) or {}).get(key)
+    return default if value is None else value
 
 
 def provider(runtime):
