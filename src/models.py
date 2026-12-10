@@ -21,7 +21,7 @@ def token_budget(runtime):
 
 
 def ollama(model=None):
-    return ChatOllama(model=model or env("LEFA_OLLAMA_MODEL", DEFAULT_OLLAMA), temperature=0, num_predict=2048,
+    return ChatOllama(model=model or env("LEFA_OLLAMA_MODEL", DEFAULT_OLLAMA), temperature=0, num_predict=2048, num_ctx=int(env("LEFA_OLLAMA_NUM_CTX", "8192")),
                       base_url=env("LEFA_OLLAMA_URL", "http://127.0.0.1:11434"), client_kwargs={"timeout": 120})
 
 
