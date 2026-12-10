@@ -61,7 +61,7 @@ def cosine(a, b):
     return sum(x * y for x, y in zip(a, b)) / ((math.hypot(*a) * math.hypot(*b)) or 1)
 
 
-def retrieve(query, chunks, k=8):
+def retrieve(query, chunks, k=12):
     if not chunks:
         return []
     *vectors, target = embed([c["text"] for c in chunks] + [query])
