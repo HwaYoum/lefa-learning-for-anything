@@ -10,8 +10,7 @@ from langgraph.types import Command
 import src.policies as policies
 from src.graph import build
 
-LESSON = {"lesson_id": "lesson-01", "title": "이벤트 루프", "objective": "이벤트 루프를 설명한다", "estimated_minutes": 30,
-          "source_video_ids": []}
+LESSON = {"lesson_id": "lesson-01", "title": "이벤트 루프", "objective": "이벤트 루프를 설명한다", "estimated_minutes": 30}
 CURRICULUM = {"topic": "asyncio", "title": "파이썬 asyncio", "goal": "비동기 이해", "lessons": [LESSON]}
 
 
@@ -112,3 +111,15 @@ def test_provider_outage_becomes_a_rejected_tool_call(monkeypatch):
     _, _, out, monkey = run(script(call("search_youtube", query="도커"), say("지금은 검색할 수 없습니다.")), "도커 영상 찾아줘")
     monkey.undo()
     assert out["tool_audit"] == [{"tool": "search_youtube", "executed": False, "reason": "YouTube · HTTP 503"}]
+
+
+def test_timezone_aware_session_start_is_compared_in_local_time(tmp_path):
+    file = tmp_path / "topics/asyncio/curriculum.json"
+    file.parent.mkdir(parents=True)
+    file.write_text(json.dumps(CURRICULUM), encoding="utf-8")
+    (file.parent / "materials").mkdir()
+    (file.parent / "materials/lesson-01.md").write_text("x", encoding="utf-8")
+    args = {"topic": "asyncio", "sessions": [{"lesson_id": "lesson-01", "start": "2099-01-01T10:00:00+09:00"}]}
+    assert policies.check_tool("create_calendar_event", args, {}) is None
+    past = {**args, "sessions": [{"lesson_id": "lesson-01", "start": "2020-01-01T10:00:00+09:00"}]}
+    assert "미래" in policies.check_tool("create_calendar_event", past, {})

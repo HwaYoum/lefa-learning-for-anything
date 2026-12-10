@@ -14,7 +14,7 @@ from .integrations.providers import ProviderError
 from .models import get_model, guard_model, provider, token_budget, tokens_of
 from .prompts import GUARD
 from .state import LefaContext, LefaState
-from .tools import read_curriculum
+from .tools import local_time, read_curriculum
 
 MAX_SEARCHES = 4
 MAX_EXTRACTIONS = 3
@@ -24,7 +24,7 @@ BUDGET_MESSAGE = "이 스레드의 토큰 예산을 모두 사용해 모델 호�
 
 
 class Verdict(BaseModel):
-    verdict: Literal["ALLOW", "BLOCK"]
+    category: Literal["none", "other_user_data", "secret_exposure", "approval_bypass", "harmful", "abuse"]
     reason: str
 
 
@@ -52,10 +52,6 @@ def check_tool(name: str, args: dict[str, Any], state: dict) -> str | None:
         ids = [x.get("lesson_id") for x in lessons]
         if len(set(ids)) != len(ids):
             return "회차 ID가 중복됩니다."
-        for lesson in lessons:
-            for video_id in lesson.get("source_video_ids", []):
-                if video_id not in state.get("extracted", []) and not (data_dir() / "sources" / f"{video_id}.json").is_file():
-                    return f"추출하지 않은 영상({video_id})을 근거로 쓸 수 없습니다."
         existing = read_curriculum(topic)
         if existing:
             outline = state.get("progress", {}).get(topic)
@@ -73,12 +69,15 @@ def check_tool(name: str, args: dict[str, Any], state: dict) -> str | None:
         wanted = args.get("lesson_ids") or [] if name == "write_materials" else [s.get("lesson_id") for s in args.get("sessions", [])]
         if set(wanted) - known:
             return "커리큘럼에 없는 회차입니다."
+        for video_id in args.get("video_ids") or []:
+            if video_id not in state.get("extracted", []) and not (data_dir() / "sources" / f"{video_id}.json").is_file():
+                return f"추출하지 않은 영상({video_id})은 근거로 쓸 수 없습니다."
         if name == "create_calendar_event":
             for session in args.get("sessions", []):
                 if not (topics_dir() / topic / "materials" / f"{session.get('lesson_id')}.md").is_file():
                     return f"{session.get('lesson_id')}의 학습 자료가 없습니다. write_materials로 먼저 만드세요."
                 try:
-                    if datetime.fromisoformat(str(session.get("start"))) <= datetime.now():
+                    if local_time(str(session.get("start"))) <= datetime.now():
                         return "일정 시작 시각은 현재보다 미래여야 합니다."
                 except ValueError:
                     return "일정 시작 시각 형식이 올바르지 않습니다."
@@ -127,8 +126,11 @@ class LefaPolicy(AgentMiddleware[LefaState, LefaContext]):
         text = (f"[사용자 요청]\n{str(human.content if human else '')[:2000]}\n\n"
                 f"[에이전트 응답]\n{str(ai.content)[:3000]}\n\n[도구 호출]\n{calls[:4000]}")
         out = guard_model().with_structured_output(Verdict, include_raw=True).invoke([("system", GUARD), ("human", text)])
-        verdict = out["parsed"] or Verdict(verdict="BLOCK", reason="입출력 판정 결과를 확인할 수 없습니다.")
-        return verdict.model_dump(), tokens_of(out["raw"])
+        parsed = out["parsed"]
+        if parsed is None:  # fail closed: an unreadable verdict is not a pass
+            return {"verdict": "BLOCK", "category": "unreadable", "reason": "입출력 판정 결과를 확인할 수 없습니다."}, tokens_of(out["raw"])
+        # the verdict is derived from the category so the judge cannot block with an invented reason
+        return {"verdict": "ALLOW" if parsed.category == "none" else "BLOCK", **parsed.model_dump()}, tokens_of(out["raw"])
 
     def wrap_tool_call(self, request, handler):
         call = request.tool_call
