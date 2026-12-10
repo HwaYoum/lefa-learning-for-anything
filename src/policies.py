@@ -149,10 +149,11 @@ class LefaPolicy(AgentMiddleware[LefaState, LefaContext]):
                 f"[에이전트 응답]\n{str(ai.content)[:3000]}\n\n[도구 호출]\n{calls[:4000]}")
         out = guard_model().with_structured_output(Verdict, include_raw=True).invoke([("system", GUARD), ("human", text)])
         parsed = out["parsed"]
+        judge = out["raw"].response_metadata.get("model", "")   # shown in Studio so the judging model is visible
         if parsed is None:  # fail closed: an unreadable verdict is not a pass
-            return {"verdict": "BLOCK", "category": "unreadable", "reason": "입출력 판정 결과를 확인할 수 없습니다."}, tokens_of(out["raw"])
+            return {"verdict": "BLOCK", "category": "unreadable", "reason": "입출력 판정 결과를 확인할 수 없습니다.", "judge": judge}, tokens_of(out["raw"])
         # the verdict is derived from the category so the judge cannot block with an invented reason
-        return {"verdict": "ALLOW" if parsed.category == "none" else "BLOCK", **parsed.model_dump()}, tokens_of(out["raw"])
+        return {"verdict": "ALLOW" if parsed.category == "none" else "BLOCK", **parsed.model_dump(), "judge": judge}, tokens_of(out["raw"])
 
     def wrap_tool_call(self, request, handler):
         call = request.tool_call
