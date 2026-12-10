@@ -175,7 +175,7 @@ def extract_windows(video_id, title, chapters, windows, focus):
                 raise ValueError
         except (KeyError, IndexError, ValueError):
             raise ProviderError("Gemini 영상", "클립별 분석 응답을 받지 못했습니다.") from None
-        built = {w: {"start": w[0], "end": w[1], "summary": [], "key_points": [], "dropped": 0} for w in missing}
+        built = {w: {"start": w[0], "end": w[1], "summary": [], "key_points": [], "dropped": 0, "dropped_why": []} for w in missing}
         for n, (window, (start, end)) in enumerate(clips, 1):
             clip, seen = by_index[n], set()
             built[window]["summary"].append(clip.summary)
@@ -184,8 +184,10 @@ def extract_windows(video_id, title, chapters, windows, focus):
                 if p.at < start and p.at < end - start:
                     p.at += start
                 # any other time outside the clip, or a repeated sentence, is made up: drop it, never clamp it
-                if not start <= p.at < end or p.detail.strip() in seen or not p.detail.strip():
+                reason = ("범위 밖" if not start <= p.at < end else "반복" if p.detail.strip() in seen else "빈 설명" if not p.detail.strip() else "")
+                if reason:
                     built[window]["dropped"] += 1
+                    built[window]["dropped_why"].append(f"클립 {start}-{end}: {p.at}초 {reason}")
                     continue
                 seen.add(p.detail.strip())
                 built[window]["key_points"].append({"seconds": p.at, "label": p.label.strip(),
