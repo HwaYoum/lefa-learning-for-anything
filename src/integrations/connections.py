@@ -53,8 +53,8 @@ class SQLiteMCP:
             key: os.environ[key] for key in ("SYSTEMROOT", "WINDIR", "COMSPEC", "PATH", "PATHEXT", "TEMP", "TMP")
             if key in os.environ
         }
-        env.update(PIUM_MCP_DB=str(self.database), PYTHONIOENCODING="utf-8")
-        params = StdioServerParameters(command=sys.executable, args=["-m", "pium.integrations.sqlite_mcp"], env=env)
+        env.update(LEFA_MCP_DB=str(self.database), PYTHONIOENCODING="utf-8")
+        params = StdioServerParameters(command=sys.executable, args=["-m", "src.integrations.sqlite_mcp"], env=env)
         async with stdio_client(params) as (reader, writer):
             async with ClientSession(reader, writer, read_timeout_seconds=timedelta(seconds=20)) as session:
                 await session.initialize()
@@ -71,8 +71,8 @@ class CalendarMCP:
         self._cached_access = ("", 0.0)
 
     def credentials(self):
-        client_id = secret("PIUM_CALENDAR_CLIENT_ID")
-        client_secret = secret("PIUM_CALENDAR_CLIENT_SECRET")
+        client_id = secret("LEFA_CALENDAR_CLIENT_ID")
+        client_secret = secret("LEFA_CALENDAR_CLIENT_SECRET")
         if not client_id or not client_secret:
             raise ProviderError("Google Calendar MCP", "Desktop OAuth Client ID와 Secret을 .env에 입력하세요.")
         return client_id, client_secret
@@ -80,18 +80,18 @@ class CalendarMCP:
     def access(self):
         if self.access_token:
             return self.access_token
-        supplied = secret("PIUM_CALENDAR_ACCESS_TOKEN")
+        supplied = secret("LEFA_CALENDAR_ACCESS_TOKEN")
         if supplied:
             return supplied
         token, expiry = self._cached_access
         if token and monotonic() < expiry:
             return token
         client_id, client_secret = self.credentials()
-        refresh_token = secret("PIUM_CALENDAR_REFRESH_TOKEN")
+        refresh_token = secret("LEFA_CALENDAR_REFRESH_TOKEN")
         if not refresh_token and self.token_file.is_file():
             refresh_token = json.loads(self.token_file.read_text(encoding="utf-8")).get("refresh_token")
         if not refresh_token:
-            raise ProviderError("Google Calendar MCP", "uv run python -m pium calendar-auth를 실행하세요.")
+            raise ProviderError("Google Calendar MCP", "uv run python -m src calendar-auth를 실행하세요.")
         result = request_json("Google Calendar OAuth", "POST", TOKEN_URL, data={
             "client_id": client_id, "client_secret": client_secret,
             "refresh_token": refresh_token, "grant_type": "refresh_token",

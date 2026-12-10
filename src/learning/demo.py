@@ -4,8 +4,8 @@ from .models import VideoAnalysis
 from .workflow import Services
 
 VIDEOS = {
-    "SQLdemo0001": {"video_id": "SQLdemo0001", "title": "[데모] SQL SELECT와 GROUP BY", "channel": "피움", "duration": 660},
-    "SQLdemo0002": {"video_id": "SQLdemo0002", "title": "[데모] SQL JOIN", "channel": "피움", "duration": 540},
+    "SQLdemo0001": {"video_id": "SQLdemo0001", "title": "[데모] SQL SELECT와 GROUP BY", "channel": "Lefa", "duration": 660},
+    "SQLdemo0002": {"video_id": "SQLdemo0002", "title": "[데모] SQL JOIN", "channel": "Lefa", "duration": 540},
 }
 SELECT = "SQLdemo0001:30-180"
 GROUP = "SQLdemo0001:250-420"

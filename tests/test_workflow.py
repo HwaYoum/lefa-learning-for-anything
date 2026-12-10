@@ -2,8 +2,8 @@ from datetime import date
 
 import pytest
 
-from pium.learning.demo import demo_services
-from pium.learning.workflow import make_graph
+from src.learning.demo import demo_services
+from src.learning.workflow import make_graph
 from langgraph.types import Command
 
 
@@ -114,3 +114,4 @@ def test_unknown_calendar_result_is_reconciled_before_next_write(tmp_path):
     final = graph.invoke(None, config)
     assert final["status"] == "saved"
     assert [item["key"] for item in services.calendar.events] == ["lesson-1", "lesson-2"]
+    assert all(item["marker"].startswith("lefa-") for item in services.calendar.events)

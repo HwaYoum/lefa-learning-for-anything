@@ -13,13 +13,13 @@ uv sync
 ## 외부 계정 없이 두 시나리오 체험
 
 ```powershell
-uv run python -m pium --demo create "SQL을 2일 동안 배우고 싶어" --course sql-demo --start-date 2026-12-07 --start-time 19:00
-uv run python -m pium --demo complete sql-demo lesson-1
-uv run python -m pium --demo revise "앞으로 GROUP BY 대신 JOIN을 배우고 싶어" --course sql-demo
-uv run python -m pium --demo show sql-demo
+uv run python -m src --demo create "SQL을 2일 동안 배우고 싶어" --course sql-demo --start-date 2026-12-07 --start-time 19:00
+uv run python -m src --demo complete sql-demo lesson-1
+uv run python -m src --demo revise "앞으로 GROUP BY 대신 JOIN을 배우고 싶어" --course sql-demo
+uv run python -m src --demo show sql-demo
 ```
 
-생성은 커리큘럼과 콘텐츠·일정을 각각 승인한다. 수정은 한 번 승인한다. `later`를 선택하거나 `--pause`를 주면 `uv run python -m pium --demo resume <스레드-ID>`로 이어갈 수 있다. 데모는 고정된 SQL 영상 분석, 임베딩, 모델, 캘린더 응답을 사용하고 내부 SQLite MCP를 실제로 호출한다. 데모 영상 ID는 테스트용이다.
+생성은 커리큘럼과 콘텐츠·일정을 각각 승인한다. 수정은 한 번 승인한다. `later`를 선택하거나 `--pause`를 주면 `uv run python -m src --demo resume <스레드-ID>`로 이어갈 수 있다. 데모는 고정된 SQL 영상 분석, 임베딩, 모델, 캘린더 응답을 사용하고 내부 SQLite MCP를 실제로 호출한다. 데모 영상 ID는 테스트용이다.
 
 ## 실제 계정 연결
 
@@ -28,8 +28,8 @@ uv run python -m pium --demo show sql-demo
 [Google AI Studio API 키](https://aistudio.google.com/apikey)에서 발급하거나 확인한 키를 `GEMINI_API_KEY`에 설정한다. 모델과 영상 분석 기본값은 `gemini-3.5-flash-lite`이다. 두 작업은 같은 키로 실행할 수 있다. 표준 텍스트 `gemini-embedding-2`도 Google의 무료 등급을 지원한다. 요금 등급과 쿼터는 키의 Google Cloud 프로젝트에 따라 결정된다. [Gemini 공식 요금표](https://ai.google.dev/gemini-api/docs/pricing)
 
 ```powershell
-uv run python -m pium probe agent --provider gemini
-uv run python -m pium probe embeddings --provider gemini
+uv run python -m src probe agent --provider gemini
+uv run python -m src probe embeddings --provider gemini
 ```
 
 프로젝트에 `.env`가 있으면 그 파일이 백엔드 프로세스의 같은 이름의 환경변수보다 우선한다.
@@ -44,7 +44,7 @@ uv run python -m pium probe embeddings --provider gemini
 4. 프로젝트 루트 `.env`에 `YOUTUBE_API_KEY=발급값`을 추가한다. 이 서비스가 쓰는 공개 검색과 영상 길이 조회에는 OAuth가 필요 없다. [YouTube 인증 안내](https://developers.google.com/youtube/data/guides/authentication)
 
 ```powershell
-uv run python -m pium probe youtube --query "SQL SELECT 입문"
+uv run python -m src probe youtube --query "SQL SELECT 입문"
 ```
 
 ### Google Calendar MCP
@@ -54,18 +54,18 @@ uv run python -m pium probe youtube --query "SQL SELECT 입문"
 3. 아래 명령을 실행하고 브라우저에서 계정을 선택한다. `calendar-check`는 가능한 도구 목록을 읽는다.
 
 ```powershell
-uv run python -m pium calendar-auth
-uv run python -m pium calendar-check
+uv run python -m src calendar-auth
+uv run python -m src calendar-check
 ```
 
 ### 실제 실행
 
 ```powershell
-uv run python -m pium create "SQL SELECT와 WHERE를 하루에 배우고 싶어" --course sql-start --video-budget-minutes 30 --study-minutes 45
-uv run python -m pium revise "다음 수업을 WHERE 실습 위주로 바꿔 줘" --course sql-start
+uv run python -m src create "SQL SELECT와 WHERE를 하루에 배우고 싶어" --course sql-start --video-budget-minutes 30 --study-minutes 45
+uv run python -m src revise "다음 수업을 WHERE 실습 위주로 바꿔 줘" --course sql-start
 ```
 
-날짜와 시간이 정해졌다면 생성에 `--start-date YYYY-MM-DD --start-time HH:MM`을 같이 추가한다. 생략하면 첫 승인 이후 묻는다. 기본 시간대는 `Asia/Seoul`이다. `uv run python -m pium audit <스레드-ID>`에서 도구 및 인자, 단계, 모델 토큰과 영상 분석 시간을 확인한다.
+날짜와 시간이 정해졌다면 생성에 `--start-date YYYY-MM-DD --start-time HH:MM`을 같이 추가한다. 생략하면 첫 승인 이후 묻는다. 기본 시간대는 `Asia/Seoul`이다. `uv run python -m src audit <스레드-ID>`에서 도구 및 인자, 단계, 모델 토큰과 영상 분석 시간을 확인한다.
 
 ## 도구와 실행 제어
 

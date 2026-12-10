@@ -1,6 +1,6 @@
 import json
 
-from pium.integrations.providers import GeminiVideo, normalize_segments
+from src.integrations.providers import GeminiVideo, normalize_segments
 
 
 def test_video_uses_requested_clips_to_generate_source_times(monkeypatch):
@@ -22,7 +22,7 @@ def test_video_uses_requested_clips_to_generate_source_times(monkeypatch):
             "usageMetadata": {"totalTokenCount": 1500, "promptTokensDetails": [{"modality": "VIDEO", "tokenCount": 1300}]},
         }
 
-    monkeypatch.setattr("pium.integrations.providers.request_json", reply)
+    monkeypatch.setattr("src.integrations.providers.request_json", reply)
     video = {"video_id": "x7X9w_GIm1s", "duration": 143, "title": "Python in 100 Seconds", "channel": "Fireship"}
     analysis, tokens = GeminiVideo().analyze(video, {"title": "입문", "topics": ["변수"], "level": "입문"})
     parts = requests[0]["contents"][0]["parts"]

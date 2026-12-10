@@ -4,7 +4,8 @@
 !.env.example
 calendar-oauth.json
 
-# PiUM runtime state and Studio data
+# Lefa runtime state and Studio data
+/.lefa/
 /.pium/
 /.langgraph_api/
 checkpoints.sqlite3

@@ -1,6 +1,6 @@
 {
   "dependencies": ["."],
-  "graphs": {"pium": "pium.studio:graph"},
+  "graphs": {"lefa": "src.studio:graph"},
   "env": ".env",
   "python_version": "3.12"
 }

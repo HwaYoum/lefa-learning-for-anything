@@ -1,4 +1,31 @@
-from pium.__main__ import show_lessons
+import sys
+from types import SimpleNamespace
+
+import pytest
+
+from src.__main__ import main, show_lessons
+
+
+@pytest.mark.parametrize(("legacy_dir", "lefa_dir", "expected"), [
+    (False, None, ".lefa"),
+    (True, None, ".pium"),
+    (True, "custom-data", "custom-data"),
+])
+def test_cli_uses_lefa_data_or_existing_legacy_data(tmp_path, monkeypatch, legacy_dir, lefa_dir, expected):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("PIUM_DATA_DIR", raising=False)
+    monkeypatch.delenv("LEFA_DATA_DIR", raising=False)
+    monkeypatch.setattr(sys, "argv", ["src", "--demo", "list"])
+    monkeypatch.setattr("src.__main__.load_dotenv", lambda **kwargs: None)
+    repo = SimpleNamespace(call=lambda name: [])
+    monkeypatch.setattr("src.__main__.demo_services", lambda data: SimpleNamespace(repo=repo))
+    if legacy_dir:
+        (tmp_path / ".pium").mkdir()
+    if lefa_dir:
+        monkeypatch.setenv("LEFA_DATA_DIR", lefa_dir)
+
+    assert main() == 0
+    assert (tmp_path / expected / "demo").is_dir()
 
 
 def test_show_lessons_distinguishes_segments_from_the_same_video(capsys):

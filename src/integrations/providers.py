@@ -1,10 +1,10 @@
 import math
-import os
 import re
 from html import unescape
 
 import httpx
 
+from ..config import env_value
 from ..learning.models import ClipAnalysis
 
 GOOGLE_API = "https://generativelanguage.googleapis.com/v1beta"
@@ -35,7 +35,7 @@ def google_error_reason(payload):
 
 
 def secret(name):
-    return os.getenv(name, "").strip()
+    return (env_value(name) or "").strip()
 
 
 def request_json(service, method, url, **kwargs):
@@ -217,9 +217,9 @@ def unit_vector(values):
 
 class Embeddings:
     def available(self):
-        mode = secret("PIUM_EMBEDDINGS") or "auto"
+        mode = secret("LEFA_EMBEDDINGS") or "auto"
         if mode not in {"auto", "gemini", "hai"}:
-            raise ValueError("PIUM_EMBEDDINGS는 auto, gemini, hai 중 하나여야 합니다.")
+            raise ValueError("LEFA_EMBEDDINGS는 auto, gemini, hai 중 하나여야 합니다.")
         providers = [("gemini", secret("GEMINI_API_KEY")), ("hai", secret("HAI_GPT_API_KEY"))]
         return [provider for provider, key in providers if key and mode in {"auto", provider}]
 

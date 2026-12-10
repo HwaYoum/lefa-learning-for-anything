@@ -1,15 +1,14 @@
 import argparse
 import json
-import os
 import re
 import sys
-from pathlib import Path
 from uuid import uuid4
 
 from dotenv import load_dotenv
 from langgraph.checkpoint.sqlite import SqliteSaver
 from langgraph.types import Command
 
+from .config import data_dir
 from .integrations.oauth import authorize_calendar
 from .integrations.providers import ProviderError, VIDEO_ID, normalize_segments
 from .learning.agent import LearningAgent
@@ -134,7 +133,7 @@ def run_flow(graph, thread, payload, *, pause=False, force_decision=None):
 
 
 def cli_parser():
-    parser = argparse.ArgumentParser(description="피움 커리큘럼 백엔드")
+    parser = argparse.ArgumentParser(description="Lefa 커리큘럼 백엔드")
     parser.add_argument("--demo", action="store_true", help="외부 계정 없이 고정 SQL 데이터 사용")
     sub = parser.add_subparsers(dest="command", required=True)
     for name in ("create", "revise"):
@@ -206,7 +205,7 @@ def main():
     load_dotenv(override=True)
     parser = cli_parser()
     args = parser.parse_args()
-    root = Path(os.getenv("PIUM_DATA_DIR", ".pium"))
+    root = data_dir()
     data = root / "demo" if args.demo else root
     data.mkdir(parents=True, exist_ok=True)
     services = demo_services(data) if args.demo else live_services(data)

@@ -7,11 +7,11 @@ from pathlib import Path
 
 from mcp.server.fastmcp import FastMCP
 
-mcp = FastMCP("pium-local-sqlite")
+mcp = FastMCP("lefa-local-sqlite")
 
 
 def connect():
-    path = Path(os.environ["PIUM_MCP_DB"])
+    path = Path(os.environ["LEFA_MCP_DB"])
     path.parent.mkdir(parents=True, exist_ok=True)
     db = sqlite3.connect(path, timeout=15)
     db.execute("""

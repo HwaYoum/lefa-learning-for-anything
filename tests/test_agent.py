@@ -3,8 +3,8 @@ from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.outputs import ChatGeneration, ChatResult
 from pydantic import Field
 
-from pium.learning.agent import LearningAgent
-from pium.learning.workflow import live_services, make_graph
+from src.learning.agent import LearningAgent
+from src.learning.workflow import live_services, make_graph
 
 
 class ScriptedModel(BaseChatModel):
@@ -83,7 +83,7 @@ def test_nested_curriculum_tool_returns_plain_checkpoint_data():
 
 
 def test_workflow_exposes_executed_model_tool_subgraphs_to_studio():
-    graph = make_graph(live_services(".pium"), studio=True)
+    graph = make_graph(live_services(".lefa"), studio=True)
     stages = {"define_goal", "discover", "assess", "draft_curriculum", "write_content", "draft_revision"}
     children = dict(graph.get_subgraphs())
     assert children.keys() == stages

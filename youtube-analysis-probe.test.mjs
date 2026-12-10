@@ -9,12 +9,12 @@ const env = {
   GEMINI_MODEL: "gemini-3.5-flash-lite",
   YOUTUBE_VIDEO_URL: "https://youtu.be/RpnSfbXThI0?t=12",
   YOUTUBE_PROBE_QUESTION: "What text is on the screen at 00:10?",
-  YOUTUBE_EXPECTED_TEXT: "PIUM-7319"
+  YOUTUBE_EXPECTED_TEXT: "LEFA-7319"
 };
 
 const geminiResponse = {
   candidates: [{
-    content: { role: "model", parts: [{ text: "Internal reasoning", thought: true }, { text: "PIUM-7319" }] },
+    content: { role: "model", parts: [{ text: "Internal reasoning", thought: true }, { text: "LEFA-7319" }] },
     finishReason: "STOP",
     index: 0
   }],
@@ -26,7 +26,7 @@ const openaiResponse = {
   object: "chat.completion",
   created: 0,
   model: "gemini-3.5-flash-lite",
-  choices: [{ index: 0, finish_reason: "stop", message: { role: "assistant", content: "PIUM-7319" } }],
+  choices: [{ index: 0, finish_reason: "stop", message: { role: "assistant", content: "LEFA-7319" } }],
   usage: { prompt_tokens: 1020, completion_tokens: 9, total_tokens: 1029 }
 };
 
@@ -41,11 +41,11 @@ test("HAI native sends the URL as a video part and verifies a detail supplied on
       const parts = JSON.parse(options.body).contents[0].parts;
       assert.deepEqual(parts[0].fileData, { fileUri: publicVideo, mimeType: "video/mp4" });
       assert.match(parts[1].text, /screen at 00:10/);
-      assert.ok(!options.body.includes("PIUM-7319"));
+      assert.ok(!options.body.includes("LEFA-7319"));
       return Response.json(geminiResponse);
     }
   });
-  assert.equal(result.answer, "PIUM-7319");
+  assert.equal(result.answer, "LEFA-7319");
   assert.equal(result.verification, "matched");
   assert.equal(result.usage.totalTokenCount, 1029);
 });
@@ -82,7 +82,7 @@ test("Google control sends the same Gemini input using the separate Google key",
     }
   });
   assert.equal(result.verification, "manual");
-  assert.equal(result.answer, "PIUM-7319");
+  assert.equal(result.answer, "LEFA-7319");
 });
 
 test("a non-YouTube URL is rejected before calling a provider", async () => {

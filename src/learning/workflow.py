@@ -74,7 +74,7 @@ class Services:
 
 def live_services(data_dir):
     path = Path(data_dir)
-    calendar = CalendarMCP(path, calendar_id=secret("PIUM_CALENDAR_ID") or "primary")
+    calendar = CalendarMCP(path, calendar_id=secret("LEFA_CALENDAR_ID") or "primary")
     return Services(SQLiteMCP(path / "courses.sqlite3"), YouTube(), GeminiVideo(), Embeddings(), calendar,
                     LearningAgent())
 
@@ -105,7 +105,7 @@ def parse_request(state, config: RunnableConfig):
     request = state.get("request", "").strip()
     action = state.get("action", "")
     course_id = state.get("course_id", "")
-    provider = state.get("provider") or secret("PIUM_AGENT_PROVIDER") or "gemini"
+    provider = state.get("provider") or secret("LEFA_AGENT_PROVIDER") or "gemini"
     event_date = state.get("start_date")
     event_time = state.get("start_time")
     time_zone = state.get("time_zone", "Asia/Seoul")
@@ -154,12 +154,12 @@ def make_events(state, specification, calendar_id):
     start_date, start_time, zone = inspect_schedule(specification)
     events = []
     for i, lesson in enumerate(state["lessons"]):
-        marker = f"pium-{state['operation']}-{lesson['lesson_id']}"
+        marker = f"lefa-{state['operation']}-{lesson['lesson_id']}"
         start = datetime.combine(start_date + timedelta(days=i), start_time)
         end = start + timedelta(minutes=state["study_minutes"])
         links = "\n".join(item["url"] for item in lesson["sources"])
         events.append({
-            "key": lesson["lesson_id"], "calendar_id": calendar_id, "summary": f"피움 · {lesson['title']}",
+            "key": lesson["lesson_id"], "calendar_id": calendar_id, "summary": f"Lefa · {lesson['title']}",
             "start": start.isoformat(timespec="seconds"), "end": end.isoformat(timespec="seconds"),
             "time_zone": zone.key, "description": f"{lesson['objective']}\n{links}\n{marker}", "marker": marker,
         })
