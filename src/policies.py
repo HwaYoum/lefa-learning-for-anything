@@ -1,0 +1,137 @@
+"""Policies as one middleware: before_model (budget), after_model (guardrail + HITL + token count), wrap_tool_call."""
+import json
+from datetime import datetime
+from typing import Any, Literal
+
+from langchain.agents.middleware import AgentMiddleware, HumanInTheLoopMiddleware, hook_config
+from langchain.messages import AIMessage, HumanMessage, RemoveMessage, ToolMessage
+from langgraph.types import Command
+from pydantic import BaseModel
+
+from .config import data_dir, topics_dir
+from .models import get_model, guard_model, provider, token_budget, tokens_of
+from .prompts import GUARD
+from .state import LefaContext, LefaState
+from .tools import read_curriculum
+
+MAX_SEARCHES = 4
+MAX_EXTRACTIONS = 3
+# Tools that stop for a person before they change anything outside the conversation.
+APPROVAL = {name: {"allowed_decisions": ["approve", "reject"]} for name in ("write_curriculum", "create_calendar_event")}
+BUDGET_MESSAGE = "이 스레드의 토큰 예산을 모두 사용해 모델 호출을 차단했습니다. 새 스레드에서 이어서 진행하세요."
+
+
+class Verdict(BaseModel):
+    verdict: Literal["ALLOW", "BLOCK"]
+    reason: str
+
+
+def check_tool(name: str, args: dict[str, Any], state: dict) -> str | None:
+    """Return why a tool call must not run, or None. Pure function of (args, state, files)."""
+    topic = args.get("topic", "")
+    if name == "search_youtube":
+        query = args.get("query", "").strip()
+        if not query:
+            return "검색어가 비어 있습니다."
+        if query in state.get("queries", []):
+            return "이미 검색한 키워드입니다. 다른 키워드를 사용하세요."
+        if len(state.get("queries", [])) >= MAX_SEARCHES:
+            return f"스레드당 YouTube 검색은 {MAX_SEARCHES}회까지입니다."
+    if name == "extract_video":
+        video_id = args.get("video_id", "")
+        if video_id not in state.get("search_results", {}):
+            return "검색 결과에 없는 영상 ID입니다. search_youtube 결과의 video_id만 사용하세요."
+        if video_id in state.get("extracted", []):
+            return "이미 추출한 영상입니다."
+        if len(state.get("extracted", [])) >= MAX_EXTRACTIONS:
+            return f"스레드당 영상 추출은 {MAX_EXTRACTIONS}개까지입니다."
+    if name == "write_curriculum":
+        lessons = args.get("lessons", [])
+        ids = [x.get("lesson_id") for x in lessons]
+        if len(set(ids)) != len(ids):
+            return "회차 ID가 중복됩니다."
+        for lesson in lessons:
+            for video_id in lesson.get("source_video_ids", []):
+                if video_id not in state.get("extracted", []) and not (data_dir() / "sources" / f"{video_id}.json").is_file():
+                    return f"추출하지 않은 영상({video_id})을 근거로 쓸 수 없습니다."
+        existing = read_curriculum(topic)
+        if existing:
+            outline = state.get("progress", {}).get(topic)
+            if outline is None:
+                return "기존 커리큘럼을 수정하기 전에 topic_progress로 진행도를 확인하세요."
+            old, new = {x["lesson_id"]: x for x in existing["lessons"]}, {x["lesson_id"]: x for x in lessons}
+            for done in outline["completed"]:
+                if done not in new or any(new[done].get(k) != old[done].get(k) for k in ("title", "objective")):
+                    return f"완료한 회차({done})는 바꾸거나 삭제할 수 없습니다."
+    if name in ("write_materials", "create_calendar_event"):
+        course = read_curriculum(topic)
+        if course is None:
+            return "커리큘럼이 없습니다. write_curriculum으로 먼저 저장하세요."
+        known = {x["lesson_id"] for x in course["lessons"]}
+        wanted = args.get("lesson_ids") or [] if name == "write_materials" else [s.get("lesson_id") for s in args.get("sessions", [])]
+        if set(wanted) - known:
+            return "커리큘럼에 없는 회차입니다."
+        if name == "create_calendar_event":
+            for session in args.get("sessions", []):
+                if not (topics_dir() / topic / "materials" / f"{session.get('lesson_id')}.md").is_file():
+                    return f"{session.get('lesson_id')}의 학습 자료가 없습니다. write_materials로 먼저 만드세요."
+                try:
+                    if datetime.fromisoformat(str(session.get("start"))) <= datetime.now():
+                        return "일정 시작 시각은 현재보다 미래여야 합니다."
+                except ValueError:
+                    return "일정 시작 시각 형식이 올바르지 않습니다."
+    return None
+
+
+class LefaPolicy(AgentMiddleware[LefaState, LefaContext]):
+    state_schema = LefaState
+    tools = []
+
+    def __init__(self):
+        super().__init__()
+        self.hitl = HumanInTheLoopMiddleware(APPROVAL)
+
+    def wrap_model_call(self, request, handler):  # the model is chosen per run in Studio's context panel
+        return handler(request.override(model=get_model(provider(request.runtime))))
+
+    @hook_config(can_jump_to=["end"])
+    def before_model(self, state, runtime):
+        if state.get("thread_tokens", 0) >= token_budget(runtime):
+            return {"jump_to": "end", "blocked": "budget", "messages": [AIMessage(BUDGET_MESSAGE)]}
+        return {"blocked": None} if state.get("blocked") else None
+
+    @hook_config(can_jump_to=["end", "model"])
+    def after_model(self, state, runtime):
+        ai = state["messages"][-1]
+        if not isinstance(ai, AIMessage):
+            return None
+        # 1) guardrail: a local Ollama model judges the request and the response (with its tool calls)
+        verdict, guard_tokens = self.judge(state, ai)
+        update: dict[str, Any] = {"thread_tokens": tokens_of(ai) + guard_tokens, "guardrail": verdict}
+        if verdict["verdict"] == "BLOCK":
+            refusal = AIMessage(f"요청을 처리할 수 없습니다. 사유: {verdict['reason']}")
+            return {**update, "jump_to": "end", "blocked": "guardrail",
+                    "messages": [RemoveMessage(id=ai.id), refusal]}  # drop the unanswered tool calls
+        # 2) HITL: pauses here until a person approves or rejects the gated tool calls
+        return {**update, **(self.hitl.after_model(state, runtime) or {})}
+
+    def judge(self, state, ai):
+        human = next((m for m in reversed(state["messages"]) if isinstance(m, HumanMessage)), None)
+        calls = json.dumps([{"name": c["name"], "args": c["args"]} for c in ai.tool_calls], ensure_ascii=False)
+        text = f"[사용자 요청]\n{human.content if human else ''}\n\n[에이전트 응답]\n{ai.content}\n\n[도구 호출]\n{calls}"
+        out = guard_model().with_structured_output(Verdict, include_raw=True).invoke([("system", GUARD), ("human", text)])
+        verdict = out["parsed"] or Verdict(verdict="BLOCK", reason="입출력 판정 결과를 확인할 수 없습니다.")
+        return verdict.model_dump(), tokens_of(out["raw"])
+
+    def wrap_tool_call(self, request, handler):
+        call = request.tool_call
+        reason = check_tool(call["name"], call["args"], request.state)
+        if reason:
+            message = ToolMessage(f"거절됨: {reason}", tool_call_id=call["id"], name=call["name"], status="error")
+            return Command(update={"messages": [message], "tool_audit": [{"tool": call["name"], "executed": False, "reason": reason}]})
+        result = handler(request)
+        failed = isinstance(result, ToolMessage) and result.status == "error"
+        entry = {"tool": call["name"], "executed": not failed, **({"reason": str(result.content)[:200]} if failed else {})}
+        if isinstance(result, Command):
+            return Command(update={**result.update, "tool_audit": [entry]}, goto=result.goto, graph=result.graph)
+        return Command(update={"messages": [result], "tool_audit": [entry]})
