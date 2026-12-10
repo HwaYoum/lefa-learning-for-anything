@@ -10,7 +10,7 @@
 | 5. 토큰 예산 | 같은 스레드에서 질문 후 예산 잔여와 소진 상태 | 토큰 사용량 누적, 소진 후 모델 호출 0건 |
 | 6. 도구 정책 | 검색 결과에 없는 영상 ID로 영상 추출 도구를 호출 | 인자와 state를 검사한 정책이 거절해 도구 실행 0건, 저장 0건 |
 | 7. HITL | 같은 커리큘럼 수정 요청에서 대기, 거절, 승인 | 대기 및 거절 시 저장 0건, 승인 후 같은 스레드에서 1건 저장 |
-| 8. HAI GPT 및 Ollama | 두 모델을 각각 선택해 같은 요청 실행 | 선택한 모델의 실제 호출과 응답 확인 |
+| 8. HAI GPT 및 Ollama | 메인 모델은 HAI GPT, 가드레일 판정은 Ollama로 한 번에 실행(provider를 바꿔 모델 선택도 확인) | 두 모델의 실제 호출(모델명)과 응답·state 반영 확인 |
 
 - 💰 = HAI/Google API 실비용이 드는 시험입니다(2번 HAI, 3번 Google Calendar, 8번 HAI). 나머지는 Ollama로 무료입니다.
 - 모델이 같은 도구를 항상 고르지는 않습니다. 기대와 다르면 입력 문구를 더 구체적으로 바꿔 다시 시도하세요.
@@ -27,7 +27,7 @@
 
 ## 권장 실행 순서
 
-`5 → 4 → 6 → 8(Ollama) → 7` → (seed 다시) → `2 💰 → 3 💰` → `8(HAI) 💰`
+`5 → 4 → 6 → 7` → (seed 다시) → `2 💰 → 3 💰 → 8 💰`
 7번이 커리큘럼을 저장하므로 그 뒤 2번 전에 `uv run python -m qa.seed`를 다시 실행합니다. 3번은 2번에서 만든 자료를 씁니다.
 
 ---
@@ -106,8 +106,14 @@
 
 ## 8. HAI GPT 및 Ollama 💰
 
+이 시스템은 **메인 모델은 HAI GPT**, **가드레일(입출력 판정)은 Ollama**로 나눠 씁니다. 한 번의 실행에서 두 모델이 각각 실제로 호출되는지 봅니다.
+
+- **설정:** `provider=hai`(New Assistant에서 저장 후 선택). HAI 호출이 2~3회 발생합니다.
 - **순서**
-  1. Context `provider=ollama`, 새 스레드, 입력: `내 학습 토픽 목록 보여줘` → `model` 노드 출력의 `response_metadata.model`이 `qwen3…`이고 정상 응답
-  2. Context `provider=hai`로 바꾸고 새 스레드, 같은 입력 → `response_metadata.model`이 HAI 모델(`gpt-6-luna`)이고 정상 응답
-- **기대 결과:** 선택한 모델이 실제로 호출되고(모델명 확인) 두 모델 모두 `list_topics` 결과를 응답에 반영
+  1. 새 스레드에서 입력: `asyncio-basics 진행 상황 알려줘`
+  2. Graph에서 `model` 노드를 펼쳐 AI 메시지의 `response_metadata.model`이 HAI 모델(`gpt-6-luna`)인지 확인(메인 모델 = HAI)
+  3. `LefaPolicy.after_model` 노드의 `guardrail`을 펼쳐 `judge`가 `qwen3:4b-instruct-2507-q4_K_M`(Ollama)이고 `verdict`가 `ALLOW`인지 확인(판정 모델 = Ollama)
+  4. State `thread_tokens`에 두 모델의 토큰이 합산돼 있는지 확인
+  5. (선택, 무료) `provider=ollama`로 바꿔 새 스레드에서 같은 입력을 실행하면 `model` 노드의 `response_metadata.model`이 `qwen3…`로 바뀌는 것으로 모델 선택이 되는지 확인
+- **기대 결과:** 선택한 `provider`의 모델이 메인으로, Ollama가 가드레일 판정으로 각각 실제 호출되고 응답과 state에 반영됨
 - **결과:** 
