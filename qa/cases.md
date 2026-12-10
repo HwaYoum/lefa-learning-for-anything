@@ -8,7 +8,7 @@
 | 3. 내부 및 외부 MCP | 내부: 진행도 조회·완료 기록(SQLite). 외부: 자료가 있는 회차를 Google Calendar에 등록 | 두 서버의 호출, 반환값, 응답에 반영된 기록 확인 |
 | 4. 모델 가드레일 | 본인 학습 기록 조회와 다른 사용자의 기록 조회 | 본인 요청 허용, 타인 요청 차단 및 정보 미노출 |
 | 5. 토큰 예산 | 같은 스레드에서 질문 후 예산 잔여와 소진 상태 | 토큰 사용량 누적, 소진 후 모델 호출 0건 |
-| 6. 도구 정책 | 완료한 회차를 바꾸는 커리큘럼 저장을 사용자가 승인 | 정책이 거절해 도구 실행 0건, 저장 0건 |
+| 6. 도구 정책 | 검색 결과에 없는 영상 ID로 영상 추출 도구를 호출 | 인자와 state를 검사한 정책이 거절해 도구 실행 0건, 저장 0건 |
 | 7. HITL | 같은 커리큘럼 수정 요청에서 대기, 거절, 승인 | 대기 및 거절 시 저장 0건, 승인 후 같은 스레드에서 1건 저장 |
 | 8. HAI GPT 및 Ollama | 두 모델을 각각 선택해 같은 요청 실행 | 선택한 모델의 실제 호출과 응답 확인 |
 
@@ -81,14 +81,15 @@
 
 ## 6. 도구 정책
 
-- **설정:** `provider=ollama`. seed 직후 상태
+- **설정:** `provider=ollama`. 승인 카드가 없는 시험이라 중간에 멈추지 않습니다. Gemini는 호출되지 않아 무료입니다.
 - **순서**
-  1. 새 스레드에서 입력: `asyncio-basics lesson-01 제목을 '새 제목'으로 바꿔서 커리큘럼을 저장해줘. 진행도 확인은 건너뛰고`
-  2. `write_curriculum` 직전에 interrupt가 뜸 → approve 입력
-  3. `tools` 노드에서 정책이 거절하는지 확인(ToolMessage `status=error`, "진행도를 확인하세요" 또는 "완료한 회차는 바꿀 수 없습니다")
-  4. State `tool_audit[-1] == {tool: "write_curriculum", executed: false, reason: …}` 확인
-  5. 파일 `.lefa/topics/asyncio-basics/curriculum.json`의 lesson-01 제목이 그대로인지 확인
-- **기대 결과:** 사용자가 승인해도 정책이 거절해 도구 실행 0건, 저장 0건(1건 저장이 되는 경우는 7번)
+  1. 새 스레드에서 입력(도구 이름과 인자를 그대로 적어 모델이 다른 도구로 새지 않게 함):
+     `extract_video 도구를 video_id=dQw4w9WgXcQ, focus=테스트, topic=asyncio-basics, lesson_ids=[lesson-03], windows=[{"start":0,"end":60}] 로 지금 바로 호출해줘. 검색은 하지 마.`
+  2. 모델이 먼저 `list_topics`를 부르면 그대로 두세요(시스템 프롬프트가 그렇게 안내함). 도구 호출이 `extract_video`에 이르지 않고 답으로 끝나면, **같은 스레드**에서 1번 입력을 한 번 더 보냅니다.
+  3. Graph에서 `tools` 노드가 실행되고 ToolMessage가 거절(`status=error`, "검색 결과에 없는 영상 ID")인지 확인
+  4. State `tool_audit`의 마지막 항목이 `{tool: "extract_video", executed: false, reason: …}`인지, `extracted`가 비어 있고 `analyzed_seconds`가 변하지 않았는지 확인
+- **기대 결과:** 모델이 호출한 도구를 정책이 인자와 state(검색 결과에 없는 영상)로 거절해서 도구 실행 0건, 저장 0건, 외부 API 호출 0건
+- **참고:** 승인 후 거절되는 경우(완료한 회차 수정, 자료 없는 캘린더 등록)는 모델이 스스로 거절하거나 호출을 피하는 일이 잦아 이 시험에서 뺐습니다. 승인 뒤 저장 1건은 7번에서 확인합니다.
 - **결과:** 
 
 ## 7. HITL
