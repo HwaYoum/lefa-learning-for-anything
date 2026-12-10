@@ -1,6 +1,7 @@
 """Deterministic SQL fixtures for exercising the graph without external accounts."""
 from ..integrations.connections import SQLiteMCP
 from .models import VideoAnalysis
+from .video_safety import VIDEO_SAFETY_POLICY_VERSION
 from .workflow import Services
 
 VIDEOS = {
@@ -66,6 +67,22 @@ class DemoEmbeddings:
             else:
                 result.append([0.0, 0.0, 0.0, 1.0])
         return result
+
+
+class DemoSafety:
+    def __init__(self, video):
+        self.video = video
+
+    def check(self, video, *, used, limit):
+        analysis, tokens = self.video.analyze(video, {})
+        observations = [
+            {"start": row["start"], "end": row["end"], "concept": row["concept"],
+             "audio": row["summary"], "visual": row["observed_evidence"],
+             "audio_confirmed": True, "visual_confirmed": True}
+            for row in analysis["segments"]
+        ]
+        return {"verdict": "ALLOW", "policy_version": VIDEO_SAFETY_POLICY_VERSION,
+                "reason": "정해 둔 데모 영상 관찰입니다.", "observations": observations}, used + tokens
 
 
 class DemoCalendar:
@@ -138,5 +155,6 @@ class DemoAgent:
 
 
 def demo_services(path):
-    return Services(SQLiteMCP(path / "courses.sqlite3"), DemoYouTube(), DemoVideo(), DemoEmbeddings(),
-                    DemoCalendar(), DemoAgent())
+    video = DemoVideo()
+    return Services(SQLiteMCP(path / "courses.sqlite3"), DemoYouTube(), video, DemoEmbeddings(),
+                    DemoCalendar(), DemoAgent(), DemoSafety(video))

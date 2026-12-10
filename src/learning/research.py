@@ -1,5 +1,7 @@
 """Validate research choices before any provider call."""
 
+from .video_safety import VIDEO_SAFETY_POLICY_VERSION, observed_segments
+
 MAX_SEARCHES = 5
 MAX_ANALYSES = 12
 
@@ -39,3 +41,21 @@ def validate_research(state, choice):
             raise ValueError("새 검색어가 필요합니다.")
     if action == "analyze_video" and choice["video_id"] not in eligible_videos(state):
         raise ValueError("분석 가능한 검색 결과의 영상 ID를 사용하세요.")
+
+
+def reviewed_segment(segment):
+    safety = segment.get("safety", {})
+    return safety.get("verdict") == "ALLOW" and safety.get("policy_version") == VIDEO_SAFETY_POLICY_VERSION
+
+
+def review_candidate(safety, video, *, used, limit):
+    decision, spent = safety.check(video, used=used, limit=limit)
+    metadata = {key: decision[key] for key in ("verdict", "policy_version")}
+    segments = []
+    if reviewed_segment({"safety": metadata}) and spent <= limit:
+        segments = [{**segment, "safety": metadata} for segment in observed_segments(video, decision.get("observations", []))]
+    entry = {
+        "video_id": video["video_id"], "outcome": metadata["verdict"], "policy_version": metadata["policy_version"],
+        "segments": len(segments), "tokens": spent - used,
+    }
+    return segments, entry, spent

@@ -32,7 +32,7 @@ def show_lessons(items):
     for lesson in items:
         print(f"\n{lesson['lesson_id']} · {lesson['title']}\n  {lesson['objective']}")
         previous_video = None
-        for source in lesson["sources"]:
+        for source in lesson.get("sources", []):
             source_id = source.get("id") or ""
             video = source_id.partition(":")[0] or source["url"].partition("&t=")[0]
             if video != previous_video:
@@ -51,9 +51,7 @@ def show_lessons(items):
 def show_interrupt(value):
     stage = value["stage"]
     if stage == "curriculum":
-        print(f"\n커리큘럼 초안 · {value['goal']['title']} · 분석 {timecode(value['video_seconds'])}")
-        if value["missing_topics"]:
-            print(f"확인하지 못한 주제 · {', '.join(value['missing_topics'])}")
+        print(f"\n조사 전 커리큘럼 초안 · {value['goal']['title']}")
         show_lessons(value["lessons"])
     elif stage == "schedule":
         print(f"\n시작 날짜와 시간을 입력하세요. {value['days_with_lessons']}회 · 하루 {value['study_minutes']}분")

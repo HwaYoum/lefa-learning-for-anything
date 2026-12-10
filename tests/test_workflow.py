@@ -97,6 +97,25 @@ def test_guardrail_stops_before_search(tmp_path):
     assert services.video.calls == [] and services.calendar.events == []
 
 
+@pytest.mark.parametrize("verdict", ["BLOCK", "UNCERTAIN"])
+def test_video_gate_never_passes_excluded_evidence_to_the_course(tmp_path, verdict):
+    class Reject:
+        def check(self, video, *, used, limit):
+            return {"verdict": verdict, "policy_version": "video-safety-v1", "reason": "테스트 판정"}, used + 25
+
+    services = demo_services(tmp_path)
+    services.safety = Reject()
+    graph = make_graph(services)
+    config = run_config("video-gate")
+    graph.invoke({"request": "SQL 배우기", "action": "create", "course_id": "sql"}, config)
+    result = graph.invoke(Command(resume=True), config)
+    assert result["status"] == "insufficient_evidence"
+    assert not result["corpus"]
+    assert all(item["outcome"] == verdict for item in result["analysis_log"])
+    assert result["analysis_log"]
+    assert services.repo.call("read_course", course_id="sql")["course"] is None
+
+
 def test_unknown_calendar_result_is_reconciled_before_next_write(tmp_path):
     services = demo_services(tmp_path)
     graph = make_graph(services)

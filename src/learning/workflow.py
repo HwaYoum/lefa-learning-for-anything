@@ -13,10 +13,12 @@ from langgraph.types import interrupt
 
 from ..integrations.connections import CalendarMCP, SQLiteMCP, ToolRejected
 from ..integrations.providers import (
-    Embeddings, GeminiVideo, ProviderError, YouTube, embedding_document, normalize_segments, secret,
+    Embeddings, GeminiVideo, ProviderError, YouTube, embedding_document, secret,
 )
 from .agent import GUARD, LearningAgent
 from .course import lesson_count, outline_lessons
+from .research import review_candidate, reviewed_segment
+from .video_safety import VideoSafety
 
 COURSE_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
 MAX_SEARCHES = 5
@@ -71,13 +73,15 @@ class Services:
     embeddings: object
     calendar: object
     agent: object
+    safety: object
 
 
 def live_services(data_dir):
     path = Path(data_dir)
     calendar = CalendarMCP(path, calendar_id=secret("LEFA_CALENDAR_ID") or "primary")
-    return Services(SQLiteMCP(path / "courses.sqlite3"), YouTube(), GeminiVideo(), Embeddings(), calendar,
-                    LearningAgent())
+    video = GeminiVideo()
+    return Services(SQLiteMCP(path / "courses.sqlite3"), YouTube(), video, Embeddings(), calendar,
+                    LearningAgent(), VideoSafety(video))
 
 
 def ensure(condition, message):
@@ -136,7 +140,9 @@ def parse_request(state, config: RunnableConfig):
 
 
 def cited_sources(lesson, source_by_id):
-    return [{key: source_by_id[identifier][key] for key in ("id", "title", "concept", "url", "start", "end")}
+    return [{key: source_by_id[identifier][key] for key in (
+        "id", "video_id", "title", "concept", "url", "start", "end", "safety",
+    )}
             for identifier in lesson["segment_ids"]]
 
 
@@ -243,30 +249,24 @@ def make_graph(services, checkpointer=None, *, studio=False):
         maximum = 2 if len(searches) == 1 else 1
         corpus, log = list(state["corpus"]), list(state["analysis_log"])
         seconds, tokens = state["video_seconds"], state["video_tokens"]
+        model_tokens = updates["model_tokens"]
         analyzed = 0
         for identifier in ranked["video_ids"]:
             video = videos[identifier]
-            if analyzed >= maximum or len(log) >= MAX_ANALYSES:
+            if analyzed >= maximum or len(log) >= MAX_ANALYSES or model_tokens >= state["token_budget"]:
                 break
             if seconds + video["duration"] > state["video_budget_seconds"]:
                 continue
             seconds += video["duration"]
             analyzed += 1
-            try:
-                analysis, usage = services.video.analyze(video, state["goal"])
-                segments = normalize_segments(video, analysis)
-                tokens += usage
-                corpus.extend(segments)
-                entry = {"outcome": "accepted" if segments else "rejected", "reason": analysis["reason"],
-                         "segments": len(segments), "tokens": usage}
-            except ProviderError as error:
-                entry = {"outcome": "failed", "reason": str(error), "segments": 0, "tokens": 0}
-                if error.status in {401, 403, 429} or error.reason in {"API_KEY_INVALID", "API_KEY_EXPIRED", "SERVICE_DISABLED"}:
-                    log.append({**video, **entry})
-                    updates.update(status="blocked", explanation=str(error))
-                    break
-            log.append({**video, **entry})
-        return {**updates, "corpus": corpus, "analysis_log": log, "video_seconds": seconds, "video_tokens": tokens}
+            segments, entry, model_tokens = review_candidate(
+                services.safety, video, used=model_tokens, limit=state["token_budget"],
+            )
+            tokens += entry["tokens"]
+            corpus.extend(segments)
+            log.append(entry)
+        return {**updates, "corpus": corpus, "analysis_log": log, "video_seconds": seconds,
+                "video_tokens": tokens, "model_tokens": model_tokens}
 
     def assess(state, agent_graph=None):
         assessment, updates = decision(services, state, "assess_coverage", {
@@ -422,10 +422,14 @@ def make_graph(services, checkpointer=None, *, studio=False):
             return {"status": "insufficient_evidence", "explanation": "저장된 과정을 찾지 못했습니다."}
         if all(lesson["lesson_id"] in course["completed"] for lesson in course["lessons"]):
             return {"status": "insufficient_evidence", "explanation": "수정할 미완료 수업이 없습니다."}
-        index, retrieved = vector_index(services.embeddings, course["corpus"], course["index"], state["request"])
+        approved = [segment for segment in course["corpus"] if reviewed_segment(segment)]
+        if not approved:
+            return {"status": "insufficient_evidence", "explanation": "안전 판정을 통과한 기존 영상 근거가 없습니다."}
+        existing_index = course["index"] if len(approved) == len(course["corpus"]) else {}
+        index, retrieved = vector_index(services.embeddings, approved, existing_index, state["request"])
         if not retrieved:
             return {"status": "insufficient_evidence", "explanation": "이 과정에 수집한 영상에서 변경 요청의 근거를 찾지 못했습니다."}
-        return {"current_course": course, "retrieved": retrieved, "index": index}
+        return {"current_course": course, "retrieved": retrieved, "index": index, "corpus": approved}
 
     def draft_revision(state, agent_graph=None):
         course = state["current_course"]
@@ -469,7 +473,7 @@ def make_graph(services, checkpointer=None, *, studio=False):
 
     def save_revision(state):
         ensure(state["revision_approved"], "수정안 승인이 필요합니다.")
-        course = {**state["current_course"], "lessons": state["lessons"], "index": state["index"]}
+        course = {**state["current_course"], "lessons": state["lessons"], "index": state["index"], "corpus": state["corpus"]}
         expected_version = course.pop("version")
         result = services.repo.call("save_course", course_id=state["course_id"], expected_version=expected_version,
                                     operation=state["operation"], course=course)
