@@ -1128,6 +1128,7 @@ dependencies = [
     { name = "langgraph" },
     { name = "mcp" },
     { name = "python-dotenv" },
+    { name = "tzdata" },
 ]
 
 [package.dev-dependencies]
@@ -1147,6 +1148,7 @@ requires-dist = [
     { name = "langgraph", specifier = ">=1,<2" },
     { name = "mcp", specifier = ">=1.26,<2" },
     { name = "python-dotenv", specifier = ">=1,<2" },
+    { name = "tzdata", specifier = ">=2025.2" },
 ]
 
 [package.metadata.requires-dev]

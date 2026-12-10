@@ -26,8 +26,7 @@ def main():
     shutil.rmtree(folder, ignore_errors=True)
     (folder / "docs").mkdir(parents=True)
     shutil.copy(Path(__file__).parent / "docs" / "asyncio-guide.md", folder / "docs")
-    lessons = [{"lesson_id": f"lesson-{i:02d}", "title": title, "objective": goal, "estimated_minutes": 30,
-                "source_video_ids": []} for i, (title, goal) in enumerate(LESSONS, 1)]
+    lessons = [{"lesson_id": f"lesson-{i:02d}", "title": title, "objective": goal, "estimated_minutes": 30} for i, (title, goal) in enumerate(LESSONS, 1)]
     (folder / "curriculum.json").write_text(json.dumps(
         {"topic": TOPIC, "title": "파이썬 asyncio 기초", "goal": "asyncio로 동시성 코드를 작성한다", "lessons": lessons},
         ensure_ascii=False, indent=1), encoding="utf-8")

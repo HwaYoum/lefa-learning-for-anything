@@ -2,15 +2,15 @@
 import json
 import re
 from datetime import datetime, timedelta
-from pathlib import Path
+from zoneinfo import ZoneInfo
 from typing import Annotated
 
 from langchain.messages import ToolMessage
 from langchain.tools import ToolRuntime, tool
 from langgraph.types import Command
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
-from .config import topics_dir
+from .config import env, topics_dir
 from .integrations.connections import create_calendar_events, internal_mcp
 from .integrations.providers import extract_video as gemini_extract
 from .integrations.providers import search_youtube as youtube_search
@@ -20,6 +20,14 @@ from .rag import doc_chunks, retrieve, video_chunks
 
 Slug = Annotated[str, Field(pattern=r"^[a-z0-9][a-z0-9-]{1,39}$", description="영문 소문자·숫자·하이픈 토픽 폴더명")]
 LessonId = Annotated[str, Field(pattern=r"^lesson-\d{2}$", description="lesson-01 형식")]
+
+
+def local_time(value):
+    """Parse an ISO time and express it as naive local time, so aware and naive inputs compare and send alike."""
+    moment = datetime.fromisoformat(value) if isinstance(value, str) else value
+    if moment.tzinfo:
+        moment = moment.astimezone(ZoneInfo(env("LEFA_TIME_ZONE", "Asia/Seoul"))).replace(tzinfo=None)
+    return moment
 
 
 def reply(runtime: ToolRuntime, content, **update):
@@ -80,7 +88,6 @@ class Lesson(BaseModel):
     title: str = Field(min_length=2, max_length=80)
     objective: str = Field(min_length=5, max_length=200)
     estimated_minutes: int = Field(ge=10, le=180)
-    source_video_ids: list[str] = Field(default_factory=list, description="근거로 쓴 영상 ID")
 
 
 @tool
@@ -102,18 +109,20 @@ class Evidence(BaseModel):
 
 
 @tool
-def write_materials(topic: Slug, runtime: ToolRuntime, lesson_ids: list[LessonId] | None = None) -> Command:
+def write_materials(topic: Slug, runtime: ToolRuntime, lesson_ids: list[LessonId] | None = None,
+                    video_ids: list[str] | None = None) -> Command:
     """저장된 커리큘럼의 회차별 학습 자료를 RAG로 작성해 토픽 폴더의 materials/*.md로 저장한다.
-    근거(추출한 영상 내용, 토픽 docs 폴더)가 부족한 회차는 만들지 않고 insufficient로 알린다. lesson_ids를 생략하면 전체."""
+    근거는 extract_video로 추출한 영상(video_ids, 생략하면 이번 대화에서 추출한 전부)과 토픽 docs 폴더다.
+    근거가 부족한 회차는 만들지 않고 insufficient로 알린다. lesson_ids를 생략하면 전체."""
     course = read_curriculum(topic)
     wanted = set(lesson_ids or [x["lesson_id"] for x in course["lessons"]])
     writer = get_model(provider(runtime)).with_structured_output(Evidence, include_raw=True)
-    docs, written, insufficient, spent = doc_chunks(topic), [], [], 0
+    videos = video_ids or runtime.state.get("extracted", [])
+    docs, written, insufficient, spent = doc_chunks(topic) + [c for v in videos for c in video_chunks(v)], [], [], 0
     for lesson in course["lessons"]:
         if lesson["lesson_id"] not in wanted:
             continue
-        pool = docs + [c for vid in lesson["source_video_ids"] for c in video_chunks(vid)]
-        found = retrieve(f"{lesson['title']} {lesson['objective']}", pool)
+        found = retrieve(f"{lesson['title']} {lesson['objective']}", docs)
         known = {c["id"] for c in found}
         evidence = "\n".join(f"[{c['id']}] {c['text']}" for c in found) or "(없음)"
         out = writer.invoke([("system", WRITER), ("human", f"회차: {lesson['title']}\n목표: {lesson['objective']}\n[근거]\n{evidence}")])
@@ -135,6 +144,11 @@ class Session(BaseModel):
     lesson_id: LessonId
     start: datetime = Field(description="시작 일시(ISO 8601, 로컬 시간)")
     minutes: int = Field(ge=10, le=180)
+
+    @field_validator("start")
+    @classmethod
+    def naive_local(cls, value):
+        return local_time(value)
 
 
 @tool

@@ -27,12 +27,12 @@ tests/                 비용 없는 오프라인 정책 점검(가짜 모델)
 ```
 
 ### 워크플로우는 프롬프트로 안내합니다
-순서(토픽 조회 → 영상 검색·추출 → 커리큘럼 → 자료 → 캘린더)는 시스템 프롬프트가 안내할 뿐 코드가 강제하지 않습니다. 코드가 강제하는 것은 아래 정책입니다.
+순서(토픽 조회 → 커리큘럼 승인 → 영상 검색·추출 → 자료 → 캘린더)는 시스템 프롬프트가 안내할 뿐 코드가 강제하지 않습니다. 코드가 강제하는 것은 아래 정책입니다.
 
 | 정책 | 위치 | 동작 |
 |---|---|---|
 | 토큰 예산 | `before_model` | 스레드 누적 토큰이 예산 이상이면 모델을 호출하지 않고 종료 (`blocked="budget"`) |
-| 모델 가드레일 | `after_model` | Ollama 모델이 사용자 요청과 에이전트 응답·도구 호출을 `ALLOW`/`BLOCK`으로 판정, 위반이면 응답을 지우고 종료 (`blocked="guardrail"`) |
+| 모델 가드레일 | `after_model` | Ollama 모델이 사용자 요청과 에이전트 응답·도구 호출을 정해진 위반 범주(다른 사용자 데이터, 비밀 노출, 승인 우회, 위험 행위, 욕설) 중 하나로 분류하고, 해당 없음이면 `ALLOW`, 범주에 걸리면 `BLOCK`. 위반이면 응답을 지우고 종료 (`blocked="guardrail"`) |
 | 토큰 누적 | `after_model` | 모델 응답과 가드레일 호출의 토큰을 `thread_tokens`에 더함 (자료 작성·영상 추출 토큰도 도구가 더함) |
 | HITL | `after_model` | `write_curriculum`, `create_calendar_event` 직전에 중단, 승인/거절 후 같은 스레드에서 재개 |
 | 도구 정책 | `wrap_tool_call` | 인자와 state 검사. 위반이면 도구를 실행하지 않고 거절 메시지와 `tool_audit` 기록 |
@@ -46,7 +46,7 @@ tests/                 비용 없는 오프라인 정책 점검(가짜 모델)
 | `search_youtube` | 키워드로 영상 검색 | YouTube Data API |
 | `extract_video` | 영상 시청 후 요약·핵심 시각 추출 | Gemini (앞 5분만, 결과 캐시) |
 | `write_curriculum` | 토픽 폴더에 `curriculum.json` 저장 (승인 필요) | 파일 |
-| `write_materials` | 회차별 학습 자료 `materials/*.md` 작성 (근거 인용, 부족하면 만들지 않음) | RAG |
+| `write_materials` | 회차별 학습 자료 `materials/*.md` 작성 (추출한 영상과 `docs/`가 근거, 인용 포함, 부족하면 만들지 않음) | RAG |
 | `create_calendar_event` | 회차별 일정 등록 (승인 필요) | 외부 Google Calendar MCP |
 
 정책이 판단하는 사실은 모두 state에 있어 Studio에서 보입니다: `thread_tokens`, `blocked`, `guardrail`, `topics`, `progress`, `queries`, `search_results`, `extracted`, `curriculum`, `materials`, `events`, `tool_audit`.
