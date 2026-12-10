@@ -99,3 +99,16 @@ def test_completed_lessons_cannot_change(tmp_path):
     assert policies.check_tool("write_curriculum", {**args, "lessons": [LESSON]}, state) is None
     assert "자료가 없습니다" in policies.check_tool("create_calendar_event", {
         "topic": "asyncio", "sessions": [{"lesson_id": "lesson-01", "start": "2099-01-01T10:00"}]}, {})
+
+
+def test_provider_outage_becomes_a_rejected_tool_call(monkeypatch):
+    import src.tools as tools
+    from src.integrations.providers import ProviderError
+
+    def down(query):
+        raise ProviderError("YouTube", "HTTP 503")
+
+    monkeypatch.setattr(tools, "youtube_search", down)
+    _, _, out, monkey = run(script(call("search_youtube", query="도커"), say("지금은 검색할 수 없습니다.")), "도커 영상 찾아줘")
+    monkey.undo()
+    assert out["tool_audit"] == [{"tool": "search_youtube", "executed": False, "reason": "YouTube · HTTP 503"}]

@@ -10,6 +10,7 @@ from langgraph.types import Command
 from pydantic import BaseModel
 
 from .config import data_dir, topics_dir
+from .integrations.providers import ProviderError
 from .models import get_model, guard_model, provider, token_budget, tokens_of
 from .prompts import GUARD
 from .state import LefaContext, LefaState
@@ -132,12 +133,22 @@ class LefaPolicy(AgentMiddleware[LefaState, LefaContext]):
     def wrap_tool_call(self, request, handler):
         call = request.tool_call
         reason = check_tool(call["name"], call["args"], request.state)
-        return rejected(call, reason) if reason else audited(call, handler(request))
+        if reason:
+            return rejected(call, reason)
+        try:
+            return audited(call, handler(request))
+        except ProviderError as error:  # an outage of YouTube/Gemini/Calendar must not kill the thread
+            return rejected(call, str(error))
 
     async def awrap_tool_call(self, request, handler):
         call = request.tool_call
         reason = await asyncio.to_thread(check_tool, call["name"], call["args"], request.state)  # reads files
-        return rejected(call, reason) if reason else audited(call, await handler(request))
+        if reason:
+            return rejected(call, reason)
+        try:
+            return audited(call, await handler(request))
+        except ProviderError as error:
+            return rejected(call, str(error))
 
 
 def rejected(call, reason):
