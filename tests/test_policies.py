@@ -231,6 +231,7 @@ def test_clips_cover_a_window_and_invented_times_are_dropped(monkeypatch):
     window = notes["windows"][0]
     assert [(p["seconds"], p["detail"]) for p in window["key_points"]] == [(5, "A 설명"), (140, "B 설명")]  # the second clip starts at 120
     assert window["dropped"] == 2 and window["summary"] == "첫 둘"
+    assert window["dropped_why"] == ["클립 0-120: 5초 반복", "클립 0-120: 130초 범위 밖"]
     assert sum(1 for part in sent["contents"][0]["parts"] if "videoMetadata" in part) == 2   # one request, two clips
 
 
