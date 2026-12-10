@@ -11,7 +11,7 @@ from langchain.messages import AIMessage, HumanMessage, RemoveMessage, SystemMes
 from langgraph.types import Command
 from pydantic import BaseModel
 
-from .config import data_dir, env, topics_dir, video_budget
+from .config import env, topics_dir, video_budget
 from .integrations.providers import load_cache
 from .integrations.providers import ProviderError
 from .models import get_model, guard_model, provider, token_budget, tokens_of
@@ -57,6 +57,11 @@ def check_tool(name: str, args: dict[str, Any], state: dict) -> str | None:
             return "검색 결과에 없는 영상 ID입니다. search_youtube 결과의 video_id만 사용하세요."
         if sum(1 for x in state.get("tool_audit", []) if x["tool"] == name and x["executed"]) >= MAX_EXTRACTIONS:
             return f"스레드당 영상 추출 호출은 {MAX_EXTRACTIONS}회까지입니다. 구간을 모아서 한 번에 요청하세요."
+        course = read_curriculum(args.get("topic", ""))
+        if course is None:
+            return "커리큘럼이 먼저 저장되어야 합니다. write_curriculum으로 저장한 topic을 쓰세요."
+        if set(args.get("lesson_ids") or []) - {x["lesson_id"] for x in course["lessons"]}:
+            return "커리큘럼에 없는 회차입니다."
         try:
             plan = plan_windows(video, args.get("chapters"), args.get("windows"))
         except ValueError as error:
@@ -86,9 +91,6 @@ def check_tool(name: str, args: dict[str, Any], state: dict) -> str | None:
             return "커리큘럼이 없습니다. write_curriculum으로 먼저 저장하세요."
         if set(args.get("lesson_ids") or []) - {x["lesson_id"] for x in course["lessons"]}:
             return "커리큘럼에 없는 회차입니다."
-        for video_id in args.get("video_ids") or []:
-            if video_id not in state.get("extracted", []) and not (data_dir() / "sources" / f"{video_id}.json").is_file():
-                return f"추출하지 않은 영상({video_id})은 근거로 쓸 수 없습니다."
     if name == "create_calendar_event":
         try:
             if args.get("first_start") and local_time(str(args["first_start"])) <= local_now():

@@ -124,17 +124,34 @@ def search_youtube(query: str, runtime: ToolRuntime) -> Command:
                  search_results={v["video_id"]: {"title": v["title"], "duration": v["duration"], "chapters": v["chapters"]} for v in videos})
 
 
+def links_file(topic):
+    return topics_dir() / topic / "sources.json"
+
+
+def read_links(topic):
+    """lesson_id -> {video_id: [window keys]}: which analysed windows were chosen for which lesson."""
+    file = links_file(topic)
+    return json.loads(file.read_text(encoding="utf-8")) if file.is_file() else {}
+
+
 @tool
-def extract_video(video_id: str, focus: str, runtime: ToolRuntime, chapters: list[int] | None = None,
-                  windows: list[Window] | None = None) -> Command:
-    """검색 결과 영상에서 필요한 구간만 Gemini가 시청해 구간별 요약·핵심 내용(시각 포함)을 추출한다. focus는 학습 주제.
+def extract_video(video_id: str, focus: str, topic: Slug, lesson_ids: Annotated[list[LessonId], Field(min_length=1)],
+                  runtime: ToolRuntime, chapters: list[int] | None = None, windows: list[Window] | None = None) -> Command:
+    """검색 결과 영상에서 필요한 구간만 Gemini가 시청해 구간별 요약·핵심 내용(시각 포함)을 추출한다.
+    topic과 lesson_ids는 이 구간이 근거가 될 커리큘럼 회차다(그 회차의 자료가 이 구간을 우선 근거로 쓴다). focus는 학습 주제.
     챕터가 있는 영상은 반드시 chapters(회차에 필요한 챕터 번호)로 고른다. 없는 영상은 windows(시작·끝 초, 구간당 최대 10분)로 고른다.
     같은 영상의 구간은 한 번의 호출에 모아서 요청하고, 필요 없는 구간은 고르지 않는다(스레드당 분석 시간 한도가 있다)."""
     found = runtime.state["search_results"][video_id]
     plan = plan_windows(found, chapters, windows)
     notes = extract_windows(video_id, found["title"], found["chapters"], plan, focus)
-    return reply(runtime, notes, extracted=[video_id],
-                 analyzed_seconds=notes["new_seconds"], thread_tokens=notes["tokens"])
+    links = read_links(topic)
+    for lesson_id in lesson_ids:
+        keys = links.setdefault(lesson_id, {}).setdefault(video_id, [])
+        keys += [f"{s}-{e}" for s, e in plan if f"{s}-{e}" not in keys]
+    links_file(topic).write_text(json.dumps(links, ensure_ascii=False, indent=1), encoding="utf-8")
+    remaining = [x for x in runtime.state.get("uncovered", {}).get(topic, []) if x not in lesson_ids]
+    return reply(runtime, {**notes, "lessons_without_video_evidence": remaining}, extracted=[video_id],
+                 analyzed_seconds=notes["new_seconds"], thread_tokens=notes["tokens"], uncovered={topic: remaining})
 
 
 # --- curriculum / materials / calendar -----------------------------------------------------------------
@@ -155,7 +172,8 @@ def write_curriculum(topic: Slug, title: str, goal: str, lessons: Annotated[list
     body = {"topic": topic, "title": title, "goal": goal, "lessons": [x.model_dump() for x in lessons]}
     file.write_text(json.dumps(body, ensure_ascii=False, indent=1), encoding="utf-8")
     ids = [x.lesson_id for x in lessons]
-    return reply(runtime, {"saved": str(file), "lessons": ids}, curriculum={topic: ids})
+    pending = [x for x in ids if not (topics_dir() / topic / "materials" / f"{x}.md").is_file()]
+    return reply(runtime, {"saved": str(file), "lessons": ids}, curriculum={topic: ids}, uncovered={topic: pending})
 
 
 CITATION = re.compile(r"\[출처: ([A-Za-z0-9_-]{11})@(summary|\d+)s?\]")
@@ -182,41 +200,48 @@ def references(cited):
 
 
 class Evidence(BaseModel):
-    sufficient: bool = Field(description="근거만으로 이 회차 자료를 쓸 수 있는가")
+    grounded: bool = Field(description="[근거]가 이 회차의 주제를 직접 다루는가")
     markdown: str = Field(default="")
     citations: list[str] = Field(default_factory=list)
 
 
+NO_EVIDENCE = "> 이 자료는 연결된 영상·문서 근거 없이 AI의 일반 지식으로 작성했습니다. 중요한 내용은 다른 자료로도 확인해 보세요."
+
+
 @tool
-def write_materials(topic: Slug, runtime: ToolRuntime, lesson_ids: list[LessonId] | None = None,
-                    video_ids: list[str] | None = None) -> Command:
-    """저장된 커리큘럼의 회차별 학습 자료를 RAG로 작성해 토픽 폴더의 materials/*.md로 저장한다.
-    근거는 extract_video로 추출한 영상(video_ids, 생략하면 이번 대화에서 추출한 전부)과 토픽 docs 폴더다.
-    근거가 부족한 회차는 만들지 않고 insufficient로 알린다. lesson_ids를 생략하면 전체."""
+def write_materials(topic: Slug, runtime: ToolRuntime, lesson_ids: list[LessonId] | None = None) -> Command:
+    """저장된 커리큘럼의 회차별 학습 자료를 작성해 토픽 폴더의 materials/*.md로 저장한다(RAG).
+    근거는 그 회차에 연결해 추출한 영상 구간과 토픽 docs 폴더다. 근거가 없거나 주제와 맞지 않는 회차는 AI의 일반 지식으로 쓰고
+    자료 맨 위에 그 사실을 표시한다(general_knowledge). lesson_ids를 생략하면 전체."""
     course = read_curriculum(topic)
     wanted = set(lesson_ids or [x["lesson_id"] for x in course["lessons"]])
     writer = get_model(provider(runtime)).with_structured_output(Evidence, include_raw=True)
-    videos = video_ids or runtime.state.get("extracted", [])
-    docs, written, insufficient, spent = doc_chunks(topic) + [c for v in videos for c in video_chunks(v)], [], [], 0
+    docs, links = doc_chunks(topic), read_links(topic)
+    written, general, failed, spent = [], [], [], 0
     for lesson in course["lessons"]:
         if lesson["lesson_id"] not in wanted:
             continue
-        found = retrieve(f"{lesson['title']} {lesson['objective']}", docs)
+        pool = docs + [c for video, keys in links.get(lesson["lesson_id"], {}).items() for c in video_chunks(video, keys)]
+        found = retrieve(f"{lesson['title']} {lesson['objective']}", pool)
         known = {c["id"] for c in found}
         evidence = "\n".join(f"[{c['id']}] {c['text']}" for c in found) or "(없음)"
         out = writer.invoke([("system", WRITER), ("human", f"회차: {lesson['title']}\n목표: {lesson['objective']}\n[근거]\n{evidence}")])
         spent += tokens_of(out["raw"])
         result = out["parsed"]
-        cited = [c for c in (result.citations if result else []) if c in known]
-        if not (result and result.sufficient and result.markdown.strip() and cited):
-            insufficient.append(lesson["lesson_id"])
+        if not (result and result.markdown.strip()):
+            failed.append(lesson["lesson_id"])
             continue
+        cited = [c for c in result.citations if c in known]
+        grounded = result.grounded and bool(cited)
+        body = link_citations(result.markdown.strip()) if grounded else CITATION.sub("", result.markdown).strip()
+        tail = f"\n\n## 참고 자료\n\n{references(cited)}" if grounded else ""
         file = topics_dir() / topic / "materials" / f"{lesson['lesson_id']}.md"
         file.parent.mkdir(parents=True, exist_ok=True)
-        body = link_citations(result.markdown.strip())
-        file.write_text(f"# {lesson['title']}\n\n{body}\n\n## 참고 자료\n\n{references(cited)}\n", encoding="utf-8")
+        file.write_text(f"# {lesson['title']}\n\n{'' if grounded else NO_EVIDENCE + chr(10) * 2}{body}{tail}\n", encoding="utf-8")
         written.append(file.name)
-    return reply(runtime, {"written": written, "insufficient": insufficient}, thread_tokens=spent,
+        if not grounded:
+            general.append(lesson["lesson_id"])
+    return reply(runtime, {"written": written, "general_knowledge": general, "failed": failed}, thread_tokens=spent,
                  materials={topic: written})
 
 
