@@ -27,7 +27,7 @@ from .integrations.connections import ToolRejected
 from .integrations.providers import VIDEO_ID
 from .learning.demo import demo_services
 from .learning.video_safety import VIDEO_SAFETY_POLICY_VERSION
-from .learning.workflow import inspect_schedule, live_services, make_graph
+from .learning.workflow import inspect_schedule, live_services, make_graph, needs_legacy_graph
 
 log = logging.getLogger(__name__)
 WEB_DIST = Path(__file__).resolve().parents[1] / "web" / "dist"
@@ -185,8 +185,10 @@ def require_local_origin(request: Request):
 
 
 class Runs:
-    def __init__(self, graph, worker):
-        self.graph = graph
+    def __init__(self, services, saver, worker):
+        self.graph = make_graph(services, saver)
+        self.legacy_graph = make_graph(services, saver, legacy=True)
+        self.saver = saver
         self.worker = worker
         self.lock = Lock()
         self.active = set()
@@ -199,8 +201,12 @@ class Runs:
         with self.lock:
             return self.snapshot(run_id)
 
+    def graph_for(self, config):
+        return self.legacy_graph if needs_legacy_graph(self.saver, config) else self.graph
+
     def snapshot(self, run_id):
-        state = self.graph.get_state(self.config(run_id))
+        config = self.config(run_id)
+        state = self.graph_for(config).get_state(config)
         if state.created_at is None:
             raise HTTPException(404, "이 요청을 찾지 못했습니다.")
 
@@ -232,7 +238,8 @@ class Runs:
 
     def execute(self, run_id, input_):
         try:
-            self.graph.invoke(input_, self.config(run_id), durability="sync")
+            config = self.config(run_id)
+            self.graph_for(config).invoke(input_, config, durability="sync")
         except Exception as error:
             log.error("Learning run %s stopped (%s)", run_id, type(error).__name__)
         finally:
@@ -270,7 +277,7 @@ def create_app(directory=None, *, services=None, demo=False):
         # Keep a dedicated worker so polling and course reads can run while the graph is busy.
         with SqliteSaver.from_conn_string(str(root / "checkpoints.sqlite3")) as saver, ThreadPoolExecutor(1) as worker:
             app.state.repo = connected.repo
-            app.state.runs = Runs(make_graph(connected, saver), worker)
+            app.state.runs = Runs(connected, saver, worker)
             yield
 
     app = FastAPI(title="Lefa", lifespan=lifespan)

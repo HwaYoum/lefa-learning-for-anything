@@ -1,23 +1,31 @@
+import json
 import math
 import re
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from hashlib import sha256
 from pathlib import Path
-from typing import TypedDict
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from langchain.agents.middleware import AgentState
+from langchain.messages import HumanMessage
 from langchain_core.runnables import RunnableConfig
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import interrupt
+from pydantic import BaseModel
+from typing_extensions import TypedDict
 
 from ..integrations.connections import CalendarMCP, SQLiteMCP, ToolRejected
 from ..integrations.providers import (
     Embeddings, GeminiVideo, ProviderError, YouTube, embedding_document, secret,
 )
-from .agent import GUARD, LearningAgent
+from .agent import GUARD, LearningAgent, build_course_agent
 from .course import lesson_count, lesson_markdown, outline_lessons
+from .models import (
+    AnalyzeVideo, ClarificationQuestion, CourseDraft, CourseOutline, LearningIntent,
+    MissingEvidence, Revision, RevisionOutline, SearchVideos,
+)
 from .research import eligible_videos, research_actions, review_candidate, reviewed_segment, validate_research
 from .video_safety import VideoSafety
 
@@ -85,6 +93,18 @@ class RunState(Request, total=False):
     curriculum_approved: bool
     content_approved: bool
     revision_approved: bool
+    run_format: int
+
+
+class CourseAgentState(AgentState, RunState, total=False):
+    model_calls: int
+    draft_ready: bool
+    retried_without_tool: bool
+    available_courses: list[dict]
+
+
+class EmptyInput(BaseModel):
+    pass
 
 
 @dataclass
@@ -111,7 +131,10 @@ def ensure(condition, message):
         raise ValueError(message)
 
 
-def decision(services, state, name, evidence, validate=lambda args: None, *, agent_graph=None):
+def decision(services, state, name, evidence, validate=lambda args: None, *, agent_graph=None, proposal=None):
+    if proposal is not None:
+        validate(proposal)
+        return proposal, {}
     options = {} if agent_graph is None else {"agent_graph": agent_graph}
     result, tokens, audit, blocked = services.agent.decide(
         name, evidence, provider=state["provider"], used=state.get("model_tokens", 0),
@@ -237,8 +260,16 @@ def vector_index(embeddings, segments, existing=None, query=None):
     raise ProviderError("임베딩", "사용 가능한 임베딩 공급자가 없습니다.")
 
 
-def make_graph(services, checkpointer=None, *, studio=False):
-    def interpret(state, agent_graph=None):
+def needs_legacy_graph(saver, config):
+    checkpoint = saver.get_tuple(config)
+    if checkpoint is None:
+        return False
+    values = checkpoint.checkpoint["channel_values"]
+    return values.get("status") == "working" and values.get("run_format") != 2
+
+
+def make_graph(services, checkpointer=None, *, studio=False, legacy=False):
+    def interpret(state, agent_graph=None, proposal=None):
         courses = services.repo.call("list_courses")["courses"]
         known = {course["course_id"] for course in courses}
         user_text = " ".join((state["request"], state["clarification"]))
@@ -260,7 +291,7 @@ def make_graph(services, checkpointer=None, *, studio=False):
             "request": state["request"], "clarification": state["clarification"],
             "selected_course_id": state["course_id"], "courses": courses,
             "today": datetime.now(ZoneInfo(state["time_zone"])).date().isoformat(),
-        }, validate, agent_graph=agent_graph)
+        }, validate, agent_graph=agent_graph, proposal=proposal)
         if intent is None:
             return updates
         target = state["course_id"] or intent["course_id"]
@@ -314,7 +345,7 @@ def make_graph(services, checkpointer=None, *, studio=False):
         except (ValueError, TypeError, KeyError, ZoneInfoNotFoundError):
             return {"status": "blocked", "explanation": "요청한 날짜나 시간을 확인할 수 없습니다."}
 
-    def define_goal(state, agent_graph=None):
+    def define_goal(state, agent_graph=None, proposal=None):
         if services.repo.call("read_course", course_id=state["course_id"])["course"]:
             return {"status": "blocked", "explanation": "이미 존재하는 과정입니다. 수정 요청을 사용하세요."}
         reference = None
@@ -325,10 +356,10 @@ def make_graph(services, checkpointer=None, *, studio=False):
         goal, updates = decision(services, state, "define_learning_goal", {
             "request": state["request"], "clarification": state["clarification"],
             "reference": reference, "study_minutes": state["study_minutes"],
-        }, agent_graph=agent_graph)
+        }, agent_graph=agent_graph, proposal=proposal)
         return updates if goal is None else {**updates, "goal": goal}
 
-    def outline(state, agent_graph=None):
+    def outline(state, agent_graph=None, proposal=None):
         start = date.fromisoformat(state["start_date"]) if state["recommend_dates"] and state.get("start_date") else None
 
         def cards(candidate):
@@ -339,7 +370,7 @@ def make_graph(services, checkpointer=None, *, studio=False):
         candidate, updates = decision(services, state, "draft_outline", {
             "request": state["request"], "goal": state["goal"], "lesson_count": lesson_count(state["goal"]),
             "study_minutes": state["study_minutes"],
-        }, cards, agent_graph=agent_graph)
+        }, cards, agent_graph=agent_graph, proposal=proposal)
         return updates if candidate is None else {**updates, "lessons": cards(candidate)}
 
     def approve_curriculum(state):
@@ -357,7 +388,9 @@ def make_graph(services, checkpointer=None, *, studio=False):
                 return {"status": "conflict", "explanation": "과정이 바뀌었습니다. 새 수정 요청을 시작하세요."}
         return {"curriculum_approved": True}
 
-    def research(state, agent_graph=None):
+    def research(state, agent_graph=None, proposal=None):
+        if proposal is not None:
+            validate_research(state, proposal)
         actions = research_actions(state)
         if not actions:
             return {"status": "blocked", "explanation": "조사 승인 또는 모델 예산을 확인하세요."}
@@ -368,7 +401,7 @@ def make_graph(services, checkpointer=None, *, studio=False):
             "candidates": [{key: row[key] for key in ("video_id", "title", "duration")}
                            for row in eligible_videos(state).values()],
             "evidence": [{key: row[key] for key in ("id", "concept", "summary")} for row in state["corpus"]],
-        }, lambda value: validate_research(state, value), agent_graph=agent_graph)
+        }, lambda value: validate_research(state, value), agent_graph=agent_graph, proposal=proposal)
         if choice is None:
             return updates
         action = choice["action"]
@@ -380,7 +413,7 @@ def make_graph(services, checkpointer=None, *, studio=False):
         if action == "analyze_video":
             video = state["candidates"][choice["video_id"]]
             added, entry, spent = review_candidate(
-                services.safety, video, used=updates["model_tokens"], limit=state["token_budget"],
+                services.safety, video, used=updates.get("model_tokens", state["model_tokens"]), limit=state["token_budget"],
             )
             sources = {row["id"]: row for row in [*state["corpus"], *added]}
             return {**updates, "model_tokens": spent, "corpus": list(sources.values()),
@@ -396,7 +429,7 @@ def make_graph(services, checkpointer=None, *, studio=False):
         ensure(len(ids) == len(set(ids)) and set(ids) <= source_by_id.keys(), "검증된 영상 구간만 사용할 수 있습니다.")
         return sum(source_by_id[key]["end"] - source_by_id[key]["start"] for key in ids)
 
-    def attach_sources(state, agent_graph=None):
+    def attach_sources(state, agent_graph=None, proposal=None):
         sources = {row["id"]: row for row in state["corpus"]}
         cards = {card["lesson_id"]: card for card in state["lessons"]}
 
@@ -410,7 +443,7 @@ def make_graph(services, checkpointer=None, *, studio=False):
 
         result, updates = decision(services, state, "attach_lesson_sources", {
             "outline": state["lessons"], "segments": state["corpus"],
-        }, validate, agent_graph=agent_graph)
+        }, validate, agent_graph=agent_graph, proposal=proposal)
         if result is None:
             return updates
         mapped = {item["lesson_id"]: item for item in result["lessons"]}
@@ -427,9 +460,11 @@ def make_graph(services, checkpointer=None, *, studio=False):
         seconds = segment_seconds(ids, sources)
         minutes = item["reading_minutes"] + item["practice_minutes"]
         maximum = card.get("estimated_minutes", card.get("study_minutes", 120))
-        ensure(seconds + minutes * 60 <= maximum * 60, "영상, 읽기, 실습이 회차 시간 한도를 초과했습니다.")
+        remaining = (maximum * 60 - seconds) // 60
+        ensure(minutes <= remaining, f'{card["lesson_id"]}의 회차 한도는 {maximum}분입니다. '
+               f"현재 영상 구간을 사용하면 읽기와 실습의 합이 {remaining}분 이하여야 합니다.")
 
-    def write_content(state, agent_graph=None):
+    def write_content(state, agent_graph=None, proposal=None):
         sources = {row["id"]: row for row in state["corpus"]}
         cards = {card["lesson_id"]: card for card in state["lessons"]}
         used = {key for card in cards.values() for key in card["segment_ids"]}
@@ -444,7 +479,7 @@ def make_graph(services, checkpointer=None, *, studio=False):
         result, updates = decision(services, state, "write_lesson_content", {
             "goal": state["goal"], "lessons": state["lessons"],
             "source_segments": [sources[key] for key in sorted(used)],
-        }, validate, agent_graph=agent_graph)
+        }, validate, agent_graph=agent_graph, proposal=proposal)
         if result is None:
             return updates
         contents = {item["lesson_id"]: item for item in result["lessons"]}
@@ -509,8 +544,9 @@ def make_graph(services, checkpointer=None, *, studio=False):
             return {"status": "insufficient_evidence", "explanation": "저장된 과정을 찾지 못했습니다."}
         if all(lesson["lesson_id"] in course["completed"] for lesson in course["lessons"]):
             return {"status": "insufficient_evidence", "explanation": "수정할 미완료 수업이 없습니다."}
-        reviewed = [row for row in course["corpus"] if reviewed_segment(row)]
-        index = course["index"] if len(reviewed) == len(course["corpus"]) else {}
+        corpus = course.get("corpus", [])
+        reviewed = [row for row in corpus if reviewed_segment(row)]
+        index = course.get("index", {}) if len(reviewed) == len(corpus) else {}
         return {
             **retrieve_evidence(state, reviewed, index),
             "current_course": course, "goal": course["goal"],
@@ -526,7 +562,7 @@ def make_graph(services, checkpointer=None, *, studio=False):
     def refresh_retrieval(state):
         return retrieve_evidence(state, state["corpus"])
 
-    def plan_revision(state, agent_graph=None):
+    def plan_revision(state, agent_graph=None, proposal=None):
         course = state["current_course"]
         available = {row["lesson_id"] for row in course["lessons"]} - set(course["completed"])
 
@@ -542,14 +578,14 @@ def make_graph(services, checkpointer=None, *, studio=False):
                 {key: card[key] for key in ("lesson_id", "title", "objective")} for card in course["lessons"]
             ],
             "evidence": state["retrieved"],
-        }, validate, agent_graph=agent_graph)
+        }, validate, agent_graph=agent_graph, proposal=proposal)
         if revision is None:
             return updates
         if not revision["lessons"]:
             return {**updates, "status": "insufficient_evidence", "explanation": revision["reason"]}
         return {**updates, "revision_plan": revision}
 
-    def draft_revision(state, agent_graph=None):
+    def draft_revision(state, agent_graph=None, proposal=None):
         course = state["current_course"]
         sources = {row["id"]: row for row in state["retrieved"]}
         targets = {row["lesson_id"]: row for row in state["revision_plan"]["lessons"]}
@@ -567,7 +603,7 @@ def make_graph(services, checkpointer=None, *, studio=False):
             "request": state["request"], "goal": course["goal"], "targets": list(targets.values()),
             "retrieved": list(sources.values()), "completed": course["completed"],
             "existing_lessons": [cards[key] for key in targets],
-        }, validate, agent_graph=agent_graph)
+        }, validate, agent_graph=agent_graph, proposal=proposal)
         if revision is None:
             return updates
         if not revision["replacements"]:
@@ -594,12 +630,176 @@ def make_graph(services, checkpointer=None, *, studio=False):
     def save_revision(state):
         ensure(state["revision_approved"], "수정안 승인이 필요합니다.")
         course = {**state["current_course"], "lessons": state["lessons"], "index": state["index"], "corpus": state["corpus"]}
+        if course["corpus"] and not course["index"]:
+            course["index"], _ = vector_index(services.embeddings, course["corpus"])
         expected_version = course.pop("version")
         result = services.repo.call("save_course", course_id=state["course_id"], expected_version=expected_version,
                                     operation=state["operation"], course=course)
         if result["status"] == "conflict":
             return {"status": "conflict", "explanation": "과정이나 진도가 바뀌었습니다. 새 수정 요청을 시작하세요."}
         return {"status": "saved", "course_version": result["version"]}
+
+    if not legacy:
+        def seed_agent(state, config: RunnableConfig):
+            prepared = {**parse_request(state, config), "run_format": 2}
+            if prepared["status"] == "blocked":
+                return prepared
+            context = {key: prepared[key] for key in (
+                "request", "action", "course_id", "study_minutes", "recommend_dates", "publish_calendar",
+            )}
+            context.update(
+                today=datetime.now(ZoneInfo(prepared["time_zone"])).date().isoformat(),
+                start_date=state.get("start_date"), start_time=state.get("start_time"),
+            )
+            return {
+                **prepared, "draft_ready": False, "model_calls": 0, "available_courses": [],
+                "messages": [HumanMessage(json.dumps(context, ensure_ascii=False))],
+            }
+
+        def list_courses(state, fields):
+            courses = services.repo.call("list_courses")["courses"]
+            return {"available_courses": courses}, {"courses": courses}
+
+        def choose_intent(state, fields):
+            ensure(state["action"] == "auto", "이미 생성 또는 수정으로 요청을 결정했습니다.")
+            update = interpret(state, proposal=fields)
+            return update, update
+
+        def ask_user(state, fields):
+            ensure(not state["clarification_count"], "같은 요청에서 이미 답변을 받았습니다.")
+            update = clarify({**state, "intent_question": fields["question"]})
+            return update, update
+
+        def request_schedule(state, fields):
+            ensure(state["action"] == "create", "새 과정의 일정만 요청할 수 있습니다.")
+            ensure(state["recommend_dates"] or state["publish_calendar"], "사용자가 요청한 일정만 지정할 수 있습니다.")
+            update = dates(state)
+            return update, update or {"start_date": state.get("start_date"), "start_time": state.get("start_time")}
+
+        def propose_curriculum(state, fields):
+            ensure(state["action"] == "create", "과정 생성 의도를 먼저 결정하세요.")
+            if state["recommend_dates"] or state["publish_calendar"]:
+                ensure(state.get("start_date") and (not state["publish_calendar"] or state.get("start_time")),
+                       "사용자가 요청한 일정의 시작 정보를 먼저 확인하세요.")
+            goal = define_goal(state, proposal=fields["goal"])
+            if goal.get("status") == "blocked":
+                raise ValueError(goal["explanation"])
+            plan = outline({**state, **goal}, proposal={"lessons": fields["lessons"]})
+            approval = approve_curriculum({**state, **goal, **plan})
+            update = {**goal, **plan, **approval}
+            return update, {**approval, **goal, **plan}
+
+        def retrieve_course(state, fields):
+            ensure(state["action"] == "revise" and state.get("course_id"), "수정할 과정을 먼저 선택하세요.")
+            update = refresh_retrieval(state) if state.get("current_course") else retrieve(state)
+            if update.get("status") == "insufficient_evidence":
+                return update, update
+            course = update.get("current_course") or state["current_course"]
+            return update, {
+                "goal": course["goal"], "completed": course["completed"],
+                "lessons": [{key: card[key] for key in ("lesson_id", "title", "objective")}
+                            for card in course["lessons"]],
+                "evidence": update["retrieved"],
+            }
+
+        def propose_revision(state, fields):
+            ensure(state["action"] == "revise" and state.get("current_course"), "수정할 과정과 저장된 근거를 먼저 조회하세요.")
+            update = plan_revision(state, proposal=fields)
+            if update.get("revision_plan"):
+                approval = (approve_curriculum({**state, **update}) if fields["requires_research"]
+                            else {"curriculum_approved": False})
+                update.update(approval)
+            return update, update
+
+        def search_videos(state, fields):
+            update = research(state, proposal={"action": "search_videos", **fields})
+            candidates = eligible_videos({**state, **update}).values()
+            return update, {
+                "query": fields["query"],
+                "candidates": [{key: row[key] for key in ("video_id", "title", "duration")} for row in candidates],
+            }
+
+        def analyze_video(state, fields):
+            update = research(state, proposal={"action": "analyze_video", **fields})
+            if state["action"] == "revise" and update["corpus"] != state["corpus"]:
+                update["index"] = {}
+            return update, {
+                "analysis": update["analysis_log"][-1],
+                "evidence": [{key: row[key] for key in ("id", "concept", "summary", "start", "end")}
+                             for row in update["corpus"] if row["video_id"] == fields["video_id"]],
+            }
+
+        def submit_course(state, fields):
+            ensure(state["action"] == "create" and state["curriculum_approved"], "승인된 새 과정의 자료만 제출할 수 있습니다.")
+            assignments = {"lessons": [
+                {key: item[key] for key in ("lesson_id", "segment_ids")} for item in fields["lessons"]
+            ]}
+            linked = attach_sources(state, proposal=assignments)
+            ensure(not linked.get("missing_topics"), "검증 근거가 부족한 회차: " + ", ".join(linked.get("missing_topics", [])))
+            draft = write_content({**state, **linked}, proposal={"lessons": [
+                {key: value for key, value in item.items() if key != "segment_ids"} for item in fields["lessons"]
+            ]})
+            return {**draft, "draft_ready": True}, {"draft_ready": True}
+
+        def submit_revision(state, fields):
+            ensure(state["action"] == "revise" and state.get("revision_plan"), "변경할 회차를 먼저 제안하세요.")
+            ensure(not state["revision_plan"]["requires_research"] or state["curriculum_approved"],
+                   "추가 조사에는 커리큘럼 승인이 필요합니다.")
+            ensure(bool(fields["replacements"]), "변경할 자료를 제출하거나 근거가 부족한 이유를 보고하세요.")
+            draft = draft_revision(state, proposal=fields)
+            return {**draft, "draft_ready": True}, {"draft_ready": True}
+
+        def report_missing(state, fields):
+            update = {"status": "insufficient_evidence", "missing_topics": fields["missing_topics"],
+                      "explanation": fields["reason"]}
+            return update, update
+
+        actions = {
+            "list_courses": (EmptyInput, list_courses),
+            "interpret_request": (LearningIntent, choose_intent),
+            "ask_user": (ClarificationQuestion, ask_user),
+            "request_schedule": (EmptyInput, request_schedule),
+            "propose_curriculum": (CourseOutline, propose_curriculum),
+            "retrieve_course": (EmptyInput, retrieve_course),
+            "propose_revision": (RevisionOutline, propose_revision),
+            "search_videos": (SearchVideos, search_videos),
+            "analyze_video": (AnalyzeVideo, analyze_video),
+            "submit_course": (CourseDraft, submit_course),
+            "submit_revision": (Revision, submit_revision),
+            "report_missing": (MissingEvidence, report_missing),
+        }
+
+        def next_step(state):
+            if state["status"] != "working":
+                return END
+            if not state["draft_ready"]:
+                return "no_draft"
+            return "approve_revision" if state["action"] == "revise" else "approve_content"
+
+        graph = StateGraph(CourseAgentState, input_schema=Request)
+        graph.add_node("validate_request", seed_agent)
+        graph.add_node("agent", build_course_agent(CourseAgentState, services.agent.model_for, actions))
+        graph.add_node("no_draft", lambda state: {
+            "status": "blocked", "explanation": "검토에 제출할 학습 자료를 받지 못했습니다.",
+        })
+        for name, node in {
+            "approve_content": approve_content, "save_creation": save_creation, "publish_calendar": publish_calendar,
+            "approve_revision": approve_revision, "save_revision": save_revision,
+        }.items():
+            graph.add_node(name, node)
+        graph.add_edge(START, "validate_request")
+        graph.add_conditional_edges("validate_request", lambda state: "agent" if state["status"] == "working" else END,
+                                    ["agent", END])
+        graph.add_conditional_edges("agent", next_step, ["approve_content", "approve_revision", "no_draft", END])
+        for source, target in {
+            "approve_content": "save_creation", "save_creation": "publish_calendar", "approve_revision": "save_revision",
+        }.items():
+            graph.add_conditional_edges(source, lambda state, target=target: target if state["status"] == "working" else END,
+                                        [target, END])
+        for node in ("publish_calendar", "save_revision", "no_draft"):
+            graph.add_edge(node, END)
+        saver = None if studio else checkpointer if checkpointer is not None else InMemorySaver()
+        return graph.compile(checkpointer=saver).with_config({"recursion_limit": 180})
 
     graph = StateGraph(RunState, input_schema=Request)
     nodes = {

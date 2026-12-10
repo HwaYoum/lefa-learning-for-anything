@@ -1,6 +1,13 @@
 """Deterministic SQL fixtures for exercising the graph without external accounts."""
+from typing import Any
+
+from langchain.messages import AIMessage
+from langchain_core.language_models.chat_models import BaseChatModel
+from langchain_core.outputs import ChatGeneration, ChatResult
+
 from ..integrations.connections import SQLiteMCP
 from .models import VideoAnalysis
+from .research import eligible_videos, research_actions
 from .video_safety import VIDEO_SAFETY_POLICY_VERSION
 from .workflow import Services
 
@@ -103,7 +110,84 @@ class DemoCalendar:
         return next((saved for saved in self.events if saved["marker"] == event["marker"]), None)
 
 
+class DemoModel(BaseChatModel):
+    choose: Any
+    state: dict
+
+    @property
+    def _llm_type(self):
+        return "lefa-demo"
+
+    def bind_tools(self, tools, **kwargs):
+        return self
+
+    def _generate(self, messages, stop=None, run_manager=None, **kwargs):
+        name, arguments = self.choose(self.state)
+        message = AIMessage(
+            content="",
+            tool_calls=[{"name": name, "args": arguments, "id": f"demo-{self.state.get('model_calls', 0)}"}],
+            usage_metadata={"input_tokens": 70, "output_tokens": 5, "total_tokens": 75},
+        )
+        return ChatResult(generations=[ChatGeneration(message=message)])
+
+
 class DemoAgent:
+    def model_for(self, state):
+        return DemoModel(choose=self.choose, state=state)
+
+    def choose(self, state):
+        def fixture(name, **evidence):
+            return self.decide(name, evidence, provider="demo", used=0, limit=100, validate=lambda value: None)[0]
+
+        missing = {"reason": "검증된 영상이 없습니다.", "missing_topics": ["SQL 영상"]}
+        if state["action"] == "auto":
+            intent = fixture("interpret_request", request=state["request"], clarification=state["clarification"],
+                             selected_course_id=state["course_id"], courses=state["available_courses"])
+            if intent["action"] == "revise" and not intent["course_id"]:
+                if not any(entry["tool"] == "list_courses" for entry in state["tool_audit"]):
+                    return "list_courses", {}
+                if not state["clarification_count"]:
+                    return "ask_user", {"question": "어떤 과정을 수정할까요? 기존 과정의 이름을 알려 주세요."}
+            return "interpret_request", intent
+        if state["action"] == "create":
+            if (state["recommend_dates"] or state["publish_calendar"]) and (
+                not state.get("start_date") or (state["publish_calendar"] and not state.get("start_time"))
+            ):
+                return "request_schedule", {}
+            if not state["curriculum_approved"]:
+                goal = fixture("define_learning_goal")
+                return "propose_curriculum", {**fixture("draft_outline", study_minutes=state["study_minutes"]), "goal": goal}
+        else:
+            if not state.get("current_course"):
+                return "retrieve_course", {}
+            if not state.get("revision_plan"):
+                course = state["current_course"]
+                return "propose_revision", fixture(
+                    "plan_revision", request=state["request"], lessons=course["lessons"],
+                    completed=course["completed"], evidence=state["retrieved"],
+                )
+            if not state["revision_plan"]["requires_research"]:
+                return "submit_revision", fixture("draft_revision", retrieved=state["retrieved"],
+                                                  targets=state["revision_plan"]["lessons"])
+
+        choice = fixture("research", previous_queries=state["searches"], allowed_actions=research_actions(state),
+                         candidates=list(eligible_videos(state).values()), evidence=state["corpus"])
+        tool = choice.pop("action")
+        if tool != "finish_research":
+            return tool, choice
+        if state["action"] == "revise":
+            if not state["index"]:
+                return "retrieve_course", {}
+            if not state["retrieved"]:
+                return "report_missing", missing
+            return "submit_revision", fixture("draft_revision", retrieved=state["retrieved"],
+                                              targets=state["revision_plan"]["lessons"])
+        assignments = fixture("attach_lesson_sources", outline=state["lessons"], segments=state["corpus"])["lessons"]
+        if any(not row["segment_ids"] for row in assignments):
+            return "report_missing", missing
+        contents = fixture("write_lesson_content", lessons=state["lessons"])["lessons"]
+        return "submit_course", {"lessons": [{**body, **source} for body, source in zip(contents, assignments, strict=True)]}
+
     def decide(self, name, evidence, *, provider, used, limit, validate):
         if used + 75 > limit:
             return None, used, [], "모델 토큰 예산을 소진했습니다."

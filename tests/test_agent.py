@@ -3,12 +3,13 @@ from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.outputs import ChatGeneration, ChatResult
 from pydantic import Field
 
-from src.learning.agent import LearningAgent
+from src.learning.agent import AGENT_PROMPTS, LearningAgent
+from src.learning.demo import demo_services
 from src.learning.workflow import live_services, make_graph
 
 
 class ScriptedModel(BaseChatModel):
-    outputs: list[dict]
+    outputs: list[dict | None]
     calls: list = Field(default_factory=list)
     tokens: int = 20
     plain: str = ""
@@ -27,7 +28,7 @@ class ScriptedModel(BaseChatModel):
         value = self.outputs[min(index, len(self.outputs) - 1)]
         message = AIMessage(
             content=self.plain,
-            tool_calls=[{"name": self.tool_name, "args": value, "id": f"call-{index}"}],
+            tool_calls=[] if value is None else [{"name": self.tool_name, "args": value, "id": f"call-{index}"}],
             usage_metadata={"input_tokens": self.tokens - 1, "output_tokens": 1, "total_tokens": self.tokens},
         )
         return ChatResult(generations=[ChatGeneration(message=message)])
@@ -99,11 +100,23 @@ def test_intent_tool_preserves_a_clear_creation_with_a_reference_course():
 
 def test_workflow_exposes_executed_model_tool_subgraphs_to_studio():
     graph = make_graph(live_services(".lefa"), studio=True)
-    stages = {"interpret", "define_goal", "draft_outline", "research", "attach_sources",
-              "write_content", "plan_revision", "draft_revision"}
     children = dict(graph.get_subgraphs())
-    assert children.keys() == stages
+    assert children.keys() == {"agent"}
     expanded = graph.get_graph(xray=True)
-    for stage in stages:
-        assert {f"{stage}:model", f"{stage}:tools", f"{stage}:Policy.before_model",
-                f"{stage}:Policy.after_model"} <= expanded.nodes.keys()
+    assert {"agent:model", "agent:tools", "agent:CoursePolicy.before_model",
+            "agent:CoursePolicy.after_model"} <= expanded.nodes.keys()
+
+
+def test_agent_retries_a_model_response_without_a_tool(tmp_path):
+    model = ScriptedModel(
+        outputs=[None, {"reason": "검증 근거가 부족합니다.", "missing_topics": ["SQL"]}],
+        plain="현재 이용할 수 있는 자료가 없습니다.", tool_name="report_missing",
+    )
+    services = demo_services(tmp_path)
+    services.agent.model_for = lambda state: model
+    config = {"configurable": {"thread_id": "retry-without-tool"}}
+    result = make_graph(services).invoke({"request": "SQL 배우기"}, config)
+    assert result["status"] == "insufficient_evidence"
+    assert len(model.calls) == 2
+    assert model.calls[-1][-1].content == AGENT_PROMPTS["course_retry_without_tool"]
+    assert [item["tool"] for item in result["tool_audit"]] == ["report_missing"]

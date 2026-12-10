@@ -1,6 +1,7 @@
+from langchain.messages import ToolMessage
 from langgraph.types import Command
 
-from src.learning.demo import demo_services
+from src.learning.demo import DemoAgent, GROUP, SELECT, demo_services
 from src.learning.workflow import make_graph
 
 
@@ -72,7 +73,7 @@ def test_a_course_duration_does_not_allow_model_invented_dates_or_calendar(tmp_p
     assert not result["recommend_dates"]
     assert not result["publish_calendar"]
     assert result["study_minutes"] == 120
-    assert all("recommended_date" not in lesson for lesson in result["lessons"])
+    assert all("recommended_date" not in lesson for lesson in result["__interrupt__"][0].value["lessons"])
 
 
 def test_calendar_schedule_resume_keeps_the_selected_time(tmp_path):
@@ -108,3 +109,43 @@ def test_revision_that_needs_research_waits_for_the_new_outline_approval(tmp_pat
     assert graph.invoke(Command(resume=False), revise)["status"] == "rejected"
     assert services.repo.call("read_course", course_id="sql")["course"]["version"] == 1
     assert services.video.calls == video_calls
+
+
+def test_agent_can_choose_more_research_after_a_failed_draft(tmp_path):
+    class AdaptiveAgent(DemoAgent):
+        def choose(self, state):
+            audit = state["tool_audit"]
+            if not audit:
+                return "search_videos", {"query": "Before user approval"}
+            if state["curriculum_approved"] and state["corpus"] and not any(
+                entry["tool"] == "submit_course" for entry in audit
+            ):
+                source_list = (SELECT, None)
+                draft = [
+                    {"lesson_id": lesson["lesson_id"], "notes": ["예제에서 열과 조건을 확인합니다."],
+                     "practice": "작은 SQL 쿼리를 써 보세요.", "recap_question": "어떤 조건이 필요한가요?",
+                     "reading_minutes": 2, "practice_minutes": 4, "segment_ids": [source] if source else []}
+                    for lesson, source in zip(state["lessons"], source_list, strict=True)
+                ]
+                return "submit_course", {"lessons": draft}
+            if (isinstance(state["messages"][-1], ToolMessage)
+                    and "검증 근거가 부족한 회차" in state["messages"][-1].content):
+                return "search_videos", {"query": "SQL JOIN 기초"}
+            return super().choose(state)
+
+    services = demo_services(tmp_path)
+    services.agent = AdaptiveAgent()
+    graph = make_graph(services)
+    config = {"configurable": {"thread_id": "adaptive-tool-selection"}}
+    first = graph.invoke({"request": "SQL을 두 회차로 배우고 싶어", "action": "create", "course_id": "adaptive"}, config)
+    assert first["__interrupt__"][0].value["stage"] == "curriculum"
+    assert first["searches"] == [] and services.video.calls == []
+
+    review = graph.invoke(Command(resume=True), config)
+    assert review["__interrupt__"][0].value["stage"] == "content"
+    assert review["tool_audit"][0] == {"tool": "search_videos", "executed": False}
+    assert [(item["tool"], item["executed"]) for item in review["tool_audit"]][-6:] == [
+        ("search_videos", True), ("analyze_video", True), ("submit_course", False),
+        ("search_videos", True), ("analyze_video", True), ("submit_course", True),
+    ]
+    assert review["lessons"][1]["segment_ids"] == [GROUP]

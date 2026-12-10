@@ -109,6 +109,22 @@ class Content(BaseModel):
     lessons: list[LessonContent] = Field(min_length=1, max_length=60)
 
 
+class CourseOutline(Outline):
+    goal: Goal
+
+
+class CourseLesson(LessonContent):
+    segment_ids: list[str] = Field(max_length=8)
+
+
+class CourseDraft(BaseModel):
+    lessons: list[CourseLesson] = Field(min_length=1, max_length=60)
+
+
+class ClarificationQuestion(BaseModel):
+    question: str = Field(min_length=1, max_length=400)
+
+
 class RevisedLesson(PlannedLesson, LessonContent):
     pass
 

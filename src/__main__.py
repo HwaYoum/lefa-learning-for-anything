@@ -13,7 +13,7 @@ from .integrations.oauth import authorize_calendar
 from .integrations.providers import ProviderError, VIDEO_ID, normalize_segments
 from .learning.agent import LearningAgent
 from .learning.demo import demo_services
-from .learning.workflow import inspect_schedule, live_services, make_graph
+from .learning.workflow import inspect_schedule, live_services, make_graph, needs_legacy_graph
 
 THREAD_ID = re.compile(r"[A-Za-z0-9_-]{1,80}")
 
@@ -94,7 +94,7 @@ def ask(value):
 def run_flow(graph, thread, payload, *, pause=False, force_decision=None):
     if not THREAD_ID.fullmatch(thread):
         raise ValueError("스레드 ID는 영문자, 숫자, 밑줄, 하이픈 1~80자여야 합니다.")
-    config = {"configurable": {"thread_id": thread}, "recursion_limit": 80}
+    config = {"configurable": {"thread_id": thread}, "recursion_limit": 180}
     snapshot = graph.get_state(config)
     print(f"스레드 · {thread}", flush=True)
     if payload is not None:
@@ -241,7 +241,8 @@ def main():
             return 0
 
         with SqliteSaver.from_conn_string(str(data / "checkpoints.sqlite3")) as saver:
-            graph = make_graph(services, saver)
+            config = {"configurable": {"thread_id": args.thread}} if command in {"audit", "resume"} else None
+            graph = make_graph(services, saver, legacy=config is not None and needs_legacy_graph(saver, config))
             if command == "audit":
                 snapshot = graph.get_state({"configurable": {"thread_id": args.thread}})
                 keys = ("status", "model_tokens", "video_tokens", "video_seconds", "tool_audit", "analysis_log",

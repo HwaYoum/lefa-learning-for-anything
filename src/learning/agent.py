@@ -1,12 +1,15 @@
 import json
 import re
+from contextlib import contextmanager
 from typing import Any, TypedDict
 
 from langchain.agents import create_agent
 from langchain.agents.middleware import AgentMiddleware, AgentState, hook_config
 from langchain.chat_models import init_chat_model
 from langchain.messages import AIMessage, HumanMessage, ToolMessage
+from langchain.tools import ToolRuntime
 from langchain_core.tools import StructuredTool
+from langgraph.types import Command
 from pydantic import ValidationError
 from typing_extensions import NotRequired
 
@@ -151,6 +154,9 @@ def get_model(provider):
 
 
 class LearningAgent:
+    def model_for(self, state):
+        return get_model(state["provider"])
+
     def build_graph(self, name):
         instruction = AGENT_PROMPTS["stages"][name]
         stage_line = AGENT_PROMPTS["stage_line"].format(instruction=instruction)
@@ -197,3 +203,126 @@ class LearningAgent:
         last = result["messages"][-1]
         output = last.artifact if isinstance(last, ToolMessage) and last.status != "error" else None
         return output, result.get("spent_tokens", used), audit, result.get("blocked", "")
+
+
+class CoursePolicy(AgentMiddleware):
+    def __init__(self, state_schema, model_for):
+        super().__init__()
+        self.state_schema = state_schema
+        self.model_for = model_for
+
+    @contextmanager
+    def model_errors(self):
+        try:
+            yield
+        except Exception as error:
+            reason = google_error_reason(getattr(error.__cause__, "details", {}))
+            if reason:
+                raise ProviderError("Gemini 에이전트", f"{reason} · GEMINI_API_KEY를 확인하세요.", reason=reason) from None
+            raise
+
+    def wrap_model_call(self, request, handler):
+        with self.model_errors():
+            return handler(request.override(model=self.model_for(request.state)))
+
+    async def awrap_model_call(self, request, handler):
+        with self.model_errors():
+            return await handler(request.override(model=self.model_for(request.state)))
+
+    @hook_config(can_jump_to=["end"])
+    def before_model(self, state, runtime):
+        if state.get("draft_ready") or state["status"] != "working":
+            return {"jump_to": "end"}
+        if state["model_tokens"] >= state["token_budget"] or state.get("model_calls", 0) >= 40:
+            return {"jump_to": "end", "status": "blocked", "explanation": "모델 토큰 또는 호출 예산을 소진했습니다."}
+        return None
+
+    @hook_config(can_jump_to=["end", "model"])
+    def after_model(self, state, runtime):
+        response = state["messages"][-1]
+        if not isinstance(response, AIMessage):
+            return None
+        count = (response.usage_metadata or {}).get("total_tokens")
+        if not count:
+            count = sum(len(str(message.content)) for message in state["messages"]) + len(str(response.tool_calls))
+        updates = {"model_tokens": state["model_tokens"] + count, "model_calls": state.get("model_calls", 0) + 1}
+        reason = None
+        if updates["model_tokens"] > state["token_budget"]:
+            reason = "모델 응답이 토큰 예산을 초과했습니다."
+        elif GUARD.search(str(response.content)):
+            reason = "모델 응답이 실행 정책을 위반했습니다."
+        elif len(response.tool_calls) > 1:
+            reason = "한 번에 하나의 도구를 선택해야 합니다."
+        if reason:
+            updates.update(jump_to="end", status="blocked", explanation=reason)
+        elif not response.tool_calls and not state.get("retried_without_tool"):
+            updates.update(
+                jump_to="model", retried_without_tool=True,
+                messages=[HumanMessage(AGENT_PROMPTS["course_retry_without_tool"])],
+            )
+        elif response.tool_calls:
+            updates["retried_without_tool"] = False
+        return updates
+
+    def wrap_tool_call(self, request, handler):
+        try:
+            self.check_tool_arguments(request)
+            return self.tool_result(request, result=handler(request))
+        except (ValidationError, ValueError) as error:
+            return self.tool_result(request, error=error)
+
+    async def awrap_tool_call(self, request, handler):
+        try:
+            self.check_tool_arguments(request)
+            return self.tool_result(request, result=await handler(request))
+        except (ValidationError, ValueError) as error:
+            return self.tool_result(request, error=error)
+
+    @staticmethod
+    def check_tool_arguments(request):
+        if GUARD.search(json.dumps(request.tool_call["args"], ensure_ascii=False)):
+            raise ValueError("도구 인자가 실행 정책을 위반했습니다.")
+
+    @staticmethod
+    def tool_result(request, result=None, error=None):
+        if isinstance(result, Command):
+            return result
+        call = request.tool_call
+        if isinstance(result, ToolMessage) and result.status == "error":
+            message = result
+        else:
+            reason = (str(error) if error and not isinstance(error, ValidationError)
+                      else AGENT_PROMPTS["tool_messages"]["rejected"])
+            message = ToolMessage(reason, name=call["name"], tool_call_id=call["id"], status="error")
+        return Command(update={
+            "tool_audit": [*request.state["tool_audit"], {"tool": call["name"], "executed": False}],
+            "messages": [message],
+        })
+
+
+def build_course_agent(state_schema, model_for, actions):
+    def make_tool(name, schema, action):
+        def execute(runtime: ToolRuntime, **fields):
+            fields = schema.model_validate(fields).model_dump()
+            updates, result = action(runtime.state, fields)
+            audit = {"tool": name, "executed": True, "args": fields}
+            response = ToolMessage(json.dumps(result, ensure_ascii=False), name=name,
+                                   tool_call_id=runtime.tool_call_id)
+            return Command(update={
+                **updates,
+                "tool_audit": [*runtime.state["tool_audit"], audit],
+                "messages": [response],
+            })
+
+        description = AGENT_PROMPTS["course_tools"].get(name) or AGENT_PROMPTS["research_tools"][name]
+        # LangChain discards all arguments for empty Pydantic schemas, including the injected runtime.
+        args_schema = schema if schema.model_fields else schema.model_json_schema()
+        return StructuredTool.from_function(execute, name=name, description=description, args_schema=args_schema)
+
+    return create_agent(
+        model=init_chat_model(),
+        tools=[make_tool(name, *spec) for name, spec in actions.items()],
+        system_prompt=SYSTEM + "\n" + "\n".join(AGENT_PROMPTS["course_agent"]),
+        middleware=[CoursePolicy(state_schema, model_for)],
+        state_schema=state_schema,
+    )

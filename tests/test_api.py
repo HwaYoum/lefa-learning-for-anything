@@ -2,9 +2,11 @@ from concurrent.futures import ThreadPoolExecutor
 from time import monotonic, sleep
 
 from fastapi.testclient import TestClient
+from langgraph.checkpoint.sqlite import SqliteSaver
 
 from src.api import create_app
 from src.learning.demo import demo_services
+from src.learning.workflow import make_graph
 
 
 def settled(client, run_id):
@@ -21,6 +23,21 @@ def settled(client, run_id):
 
 def respond(client, run_id, interrupt_id, answer):
     return client.post(f"/api/runs/{run_id}/respond", json={"interrupt_id": interrupt_id, "answer": answer})
+
+
+def test_pending_approval_from_previous_graph_can_resume(tmp_path):
+    services = demo_services(tmp_path)
+    run_id = "previous-approval"
+    with SqliteSaver.from_conn_string(str(tmp_path / "checkpoints.sqlite3")) as saver:
+        previous = make_graph(services, saver, legacy=True)
+        previous.invoke({"request": "SQL을 배우고 싶어"}, {"configurable": {"thread_id": run_id}})
+
+    with TestClient(create_app(tmp_path, services=services), base_url="http://localhost") as client:
+        pending = settled(client, run_id)["pending"]
+        assert pending["stage"] == "curriculum"
+        assert respond(client, run_id, pending["id"], False).status_code == 202
+        assert settled(client, run_id)["status"] == "rejected"
+        assert not services.video.calls
 
 
 def test_legacy_course_keeps_progress_and_hides_unreviewed_sources(tmp_path):
