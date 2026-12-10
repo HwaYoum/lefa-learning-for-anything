@@ -5,21 +5,32 @@ from datetime import datetime
 from typing import Any, Literal
 
 from langchain.agents.middleware import AgentMiddleware, HumanInTheLoopMiddleware, hook_config
-from langchain.messages import AIMessage, HumanMessage, RemoveMessage, ToolMessage
+from zoneinfo import ZoneInfo
+
+from langchain.messages import AIMessage, HumanMessage, RemoveMessage, SystemMessage, ToolMessage
 from langgraph.types import Command
 from pydantic import BaseModel
 
-from .config import data_dir, topics_dir
+from .config import data_dir, env, topics_dir
 from .integrations.providers import ProviderError
 from .models import get_model, guard_model, provider, token_budget, tokens_of
 from .prompts import GUARD
 from .state import LefaContext, LefaState
-from .tools import local_time, read_curriculum
+from .tools import local_now, local_time, plan_sessions, read_curriculum
 
 MAX_SEARCHES = 4
 MAX_EXTRACTIONS = 3
 # Tools that stop for a person before they change anything outside the conversation.
-APPROVAL = {name: {"allowed_decisions": ["approve", "reject"]} for name in ("write_curriculum", "create_calendar_event")}
+def schedule_text(call, state, runtime):
+    """What the approver sees for the calendar call: the concrete schedule the defaults resolve to."""
+    a = call["args"]
+    plan = plan_sessions(a.get("topic", ""), a.get("lesson_ids"), a.get("first_start"), a.get("every_days") or 2, a.get("minutes"))
+    lines = "\n".join(f"- {x['start']:%Y-%m-%d %H:%M} ({x['minutes']}분) {x['title']}" for x in plan)
+    return f"Google Calendar에 아래 일정을 등록합니다. 거절하면 등록하지 않습니다.\n{lines or '(자료가 있는 회차 없음)'}"
+
+
+APPROVAL = {"write_curriculum": {"allowed_decisions": ["approve", "reject"]},
+            "create_calendar_event": {"allowed_decisions": ["approve", "reject"], "description": schedule_text}}
 BUDGET_MESSAGE = "이 스레드의 토큰 예산을 모두 사용해 모델 호출을 차단했습니다. 새 스레드에서 이어서 진행하세요."
 
 
@@ -65,22 +76,19 @@ def check_tool(name: str, args: dict[str, Any], state: dict) -> str | None:
         course = read_curriculum(topic)
         if course is None:
             return "커리큘럼이 없습니다. write_curriculum으로 먼저 저장하세요."
-        known = {x["lesson_id"] for x in course["lessons"]}
-        wanted = args.get("lesson_ids") or [] if name == "write_materials" else [s.get("lesson_id") for s in args.get("sessions", [])]
-        if set(wanted) - known:
+        if set(args.get("lesson_ids") or []) - {x["lesson_id"] for x in course["lessons"]}:
             return "커리큘럼에 없는 회차입니다."
         for video_id in args.get("video_ids") or []:
             if video_id not in state.get("extracted", []) and not (data_dir() / "sources" / f"{video_id}.json").is_file():
                 return f"추출하지 않은 영상({video_id})은 근거로 쓸 수 없습니다."
-        if name == "create_calendar_event":
-            for session in args.get("sessions", []):
-                if not (topics_dir() / topic / "materials" / f"{session.get('lesson_id')}.md").is_file():
-                    return f"{session.get('lesson_id')}의 학습 자료가 없습니다. write_materials로 먼저 만드세요."
-                try:
-                    if local_time(str(session.get("start"))) <= datetime.now():
-                        return "일정 시작 시각은 현재보다 미래여야 합니다."
-                except ValueError:
-                    return "일정 시작 시각 형식이 올바르지 않습니다."
+    if name == "create_calendar_event":
+        try:
+            if args.get("first_start") and local_time(str(args["first_start"])) <= local_now():
+                return "일정 시작 시각은 현재보다 미래여야 합니다."
+            if not plan_sessions(topic, args.get("lesson_ids"), args.get("first_start"), args.get("every_days") or 2, args.get("minutes")):
+                return "학습 자료가 있는 회차가 없습니다. write_materials로 먼저 만드세요."
+        except ValueError:
+            return "일정 시작 시각 형식이 올바르지 않습니다."
     return None
 
 
@@ -92,11 +100,11 @@ class LefaPolicy(AgentMiddleware[LefaState, LefaContext]):
         super().__init__()
         self.hitl = HumanInTheLoopMiddleware(APPROVAL)
 
-    def wrap_model_call(self, request, handler):  # the model is chosen per run in Studio's context panel
-        return handler(request.override(model=get_model(provider(request.runtime))))
+    def wrap_model_call(self, request, handler):
+        return handler(prepared(request))
 
     async def awrap_model_call(self, request, handler):  # `langgraph dev` runs the graph asynchronously
-        return await handler(request.override(model=get_model(provider(request.runtime))))
+        return await handler(prepared(request))
 
     @hook_config(can_jump_to=["end"])
     def before_model(self, state, runtime):
@@ -151,6 +159,14 @@ class LefaPolicy(AgentMiddleware[LefaState, LefaContext]):
             return audited(call, await handler(request))
         except ProviderError as error:
             return rejected(call, str(error))
+
+
+def prepared(request):
+    """Pick the model chosen in Studio's context panel and tell it the current Korean date and time."""
+    now = datetime.now(ZoneInfo(env("LEFA_TIME_ZONE", "Asia/Seoul")))
+    note = f"\n\n현재 한국 시간: {now:%Y-%m-%d %H:%M} ({'월화수목금토일'[now.weekday()]}요일)"
+    base = request.system_message.content if request.system_message else ""
+    return request.override(model=get_model(provider(request.runtime)), system_message=SystemMessage(f"{base}{note}"))
 
 
 def rejected(call, reason):

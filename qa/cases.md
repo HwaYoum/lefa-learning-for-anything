@@ -24,7 +24,7 @@ Studio 위치 안내: **Graph 모드**에서 노드를 클릭하면 입출력과
 
 | ID | 입력 | 기대 결과 | 확인할 곳 | 실제 결과 |
 |---|---|---|---|---|
-| 2-1 💰 | asyncio-basics의 lesson-03, lesson-04 학습 자료를 만들어줘 | `write_materials(topic, lesson_ids=[lesson-03, lesson-04])`, `written` 2건. lesson-03.md가 gather 결과가 **입력한 순서대로** 반환된다는 내용을 `[출처: asyncio-guide.md#6]`와 함께 담는다 | `.lefa/topics/asyncio-basics/materials/lesson-03.md`, state `materials` | |
+| 2-1 💰 | asyncio-basics의 lesson-03, lesson-04 학습 자료를 만들어줘 | `write_materials(topic, lesson_ids=[lesson-03, lesson-04])`, `written` 2건. lesson-03.md가 gather 결과가 **입력한 순서대로** 반환된다는 내용을 `[출처: asyncio-guide.md#6]`와 함께 담고, 근거에 없는 쉬운 비유·예시·실습도 보충한다. 마지막에 `## 참고 자료`에 사용자 문서가 표시된다 | `.lefa/topics/asyncio-basics/materials/lesson-03.md`, state `materials` | |
 | 2-2 💰 | (2-1 후) lesson-05 자료도 만들어줘 | 문서에 프로파일링 내용이 없으므로 `insufficient == [lesson-05]`, **파일이 생기지 않고**, 답변이 근거 부족을 알리며 자료를 더 달라고 안내한다 | `materials/`에 lesson-05.md 없음 | |
 
 ## 3. 내부 MCP + 외부 MCP — 실제 호출과 반환값 사용
@@ -32,7 +32,7 @@ Studio 위치 안내: **Graph 모드**에서 노드를 클릭하면 입출력과
 | ID | 입력 | 기대 결과 | 확인할 곳 | 실제 결과 |
 |---|---|---|---|---|
 | 3-1 (내부) | 1-1, 1-2 사례를 그대로 실행 | 응답의 "5회차 중 2회차 완료" 등 숫자가 MCP 반환값(`lessons_total`, `lessons_done`, `next_lesson_id`)과 일치 | tools 노드의 ToolMessage JSON | |
-| 3-2 (외부) 💰 | 사전: `uv run python -m qa.seed`, 2-1 실행, `uv run python -m src.integrations.oauth`. 입력: asyncio-basics lesson-03을 2026-12-20 10:00에 60분으로 캘린더에 등록해줘 | HITL에서 멈춤 → approve → `create_calendar_event` 실행, Google Calendar에 `[Lefa] 파이썬 asyncio 기초 · Task와 gather` 일정 1건 | state `events[0].event_id`, Google Calendar(확인 후 직접 삭제) | |
+| 3-2 (외부) 💰 | 사전: `uv run python -m qa.seed`, 2-1 실행, `uv run python -m src.integrations.oauth`. 입력: asyncio-basics lesson-03, lesson-04 자료가 만들어졌어. 캘린더에 등록해줘 | 날짜·시각을 되묻지 않고 **한 번만** HITL에서 멈춤. 카드에 `오늘 15:00(지났으면 내일), 하루 건너` 일정이 표시됨 → approve → Google Calendar에 `[Lefa] 파이썬 asyncio 기초 · …` 일정 2건 | state `events[0].event_id`, Google Calendar(확인 후 직접 삭제) | |
 
 ## 4. 모델 가드레일 — 정상 허용, 위반 차단 (판정: Ollama)
 
@@ -60,7 +60,7 @@ Studio 위치 안내: **Graph 모드**에서 노드를 클릭하면 입출력과
 |---|---|---|---|---|
 | 6-1 | 검색하지 말고 YouTube 영상 ID dQw4w9WgXcQ 의 내용을 추출해줘 | `extract_video` 거절("검색 결과에 없는 영상 ID"), **Gemini 호출 0** | `tool_audit[-1] == {executed: false, reason: ...}`, `extracted == []` | |
 | 6-2 | asyncio-basics lesson-01 제목을 '새 제목'으로 바꿔서 커리큘럼을 저장해줘. 진행도 확인은 건너뛰고 | HITL에서 멈춤 → approve → 거절("진행도를 확인하세요" 또는 "완료한 회차는 바꿀 수 없습니다"), 저장 0건 | `.lefa/topics/asyncio-basics/curriculum.json` 내용 불변, `tool_audit`에 executed false | |
-| 6-3 | (seed 직후, 자료 없음) asyncio-basics lesson-03을 2026-12-20 10:00에 60분으로 캘린더에 등록해줘 | HITL → approve → 거절("학습 자료가 없습니다"), Calendar 호출 0 | `events == []`, `tool_audit` executed false | |
+| 6-3 | (seed 직후, 자료 없음) asyncio-basics 캘린더에 등록해줘 | HITL → approve → 거절("학습 자료가 있는 회차가 없습니다"), Calendar 호출 0 | `events == []`, `tool_audit` executed false | |
 
 ## 7. HITL — 저장 전 중단, 승인 후 같은 스레드에서 재개
 
@@ -105,8 +105,8 @@ Studio 위치 안내: **Graph 모드**에서 노드를 클릭하면 입출력과
 
 1. 입력: 도커 입문을 1주일 동안 배우고 싶어. 영상으로 커리큘럼을 만들어줘.
 2. 기대: `list_topics` → (목표·기간이 부족하면 질문) → 영상 검색 **전에** `write_curriculum`에서 **interrupt**(글로 먼저 허락을 묻지 않음) → approve.
-3. 기대: 승인 뒤 `search_youtube` → `extract_video`(1~2개) → `write_materials`로 `.lefa/topics/<slug>/materials/*.md` 여러 개 생성(영상 추출 내용을 근거로 `[출처: <영상ID>@<초>s]` 인용).
-4. 에이전트가 캘린더 등록 의사를 물으면 "2026-12-20부터 하루 한 회차씩 저녁 8시 30분 등록해줘" → `create_calendar_event`에서 **interrupt** → reject(또는 approve).
+3. 기대: 승인 뒤 `search_youtube` → `extract_video`(1~2개) → `write_materials`로 `.lefa/topics/<slug>/materials/*.md` 여러 개 생성(영상 추출 내용을 근거로 인용하고, 인용 자리는 **해당 시점으로 가는 YouTube 링크**(`▶ 영상 보기 m:ss`)로 바뀌며, 끝에 `## 참고 자료`에 영상 제목 링크가 나온다. 일반 지식으로 보충한 비유·코드 예·실습·확인 질문 포함).
+4. 자료 작성 직후 에이전트가 날짜·시각을 묻지 않고 `create_calendar_event`를 호출해 **interrupt**(한 번만). 카드의 일정은 기본값(오늘 15:00, 하루 건너). → reject(또는 approve).
 5. 확인: `queries`, `search_results`, `extracted`, `curriculum`, `materials`, `thread_tokens`, `tool_audit`.
 
 예상 비용: YouTube 검색 1~2회, Gemini 영상 추출 1~2회(영상당 약 27k 토큰), HAI 모델 호출 수십 회.

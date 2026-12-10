@@ -8,15 +8,16 @@ from typing import Annotated
 from langchain.messages import ToolMessage
 from langchain.tools import ToolRuntime, tool
 from langgraph.types import Command
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field
 
 from .config import env, topics_dir
 from .integrations.connections import create_calendar_events, internal_mcp
+from .integrations.providers import VIDEO_ID
 from .integrations.providers import extract_video as gemini_extract
 from .integrations.providers import search_youtube as youtube_search
 from .models import get_model, provider, tokens_of
 from .prompts import WRITER
-from .rag import doc_chunks, retrieve, video_chunks
+from .rag import doc_chunks, retrieve, video_chunks, video_title
 
 Slug = Annotated[str, Field(pattern=r"^[a-z0-9][a-z0-9-]{1,39}$", description="영문 소문자·숫자·하이픈 토픽 폴더명")]
 LessonId = Annotated[str, Field(pattern=r"^lesson-\d{2}$", description="lesson-01 형식")]
@@ -75,7 +76,7 @@ def search_youtube(query: str, runtime: ToolRuntime) -> Command:
 def extract_video(video_id: str, focus: str, runtime: ToolRuntime) -> Command:
     """검색 결과의 영상 하나를 Gemini가 시청하고 요약·핵심 내용(시각 포함)을 추출한다. focus는 학습 주제."""
     found = runtime.state["search_results"][video_id]
-    notes = gemini_extract(video_id, found["duration"], focus)
+    notes = gemini_extract(video_id, found["duration"], focus, found["title"])
     spent = 0 if notes["cached"] else notes.get("tokens", 0)
     return reply(runtime, {"video_id": video_id, "title": found["title"], **notes},
                  extracted=[video_id], thread_tokens=spent)
@@ -100,6 +101,29 @@ def write_curriculum(topic: Slug, title: str, goal: str, lessons: Annotated[list
     file.write_text(json.dumps(body, ensure_ascii=False, indent=1), encoding="utf-8")
     ids = [x.lesson_id for x in lessons]
     return reply(runtime, {"saved": str(file), "lessons": ids}, curriculum={topic: ids})
+
+
+CITATION = re.compile(r"\[출처: ([A-Za-z0-9_-]{11})@(summary|\d+)s?\]")
+
+
+def video_url(video_id, seconds=0):
+    return f"https://www.youtube.com/watch?v={video_id}" + (f"&t={seconds}s" if seconds else "")
+
+
+def link_citations(markdown):
+    """Turn [출처: 영상ID@120s] into a link that opens the video at that second."""
+    def link(match):
+        seconds = 0 if match[2] == "summary" else int(match[2])
+        label = f"▶ 영상 보기 {seconds // 60}:{seconds % 60:02d}" if seconds else "▶ 영상 보기"
+        return f"[{label}]({video_url(match[1], seconds)})"
+    return CITATION.sub(link, markdown)
+
+
+def references(cited):
+    lines = []
+    for source in dict.fromkeys(c.split("@")[0] if "@" in c else c.split("#")[0] for c in cited):
+        lines.append(f"- [{video_title(source)}]({video_url(source)})" if VIDEO_ID.fullmatch(source) else f"- {source} (사용자 문서)")
+    return "\n".join(lines)
 
 
 class Evidence(BaseModel):
@@ -134,34 +158,46 @@ def write_materials(topic: Slug, runtime: ToolRuntime, lesson_ids: list[LessonId
             continue
         file = topics_dir() / topic / "materials" / f"{lesson['lesson_id']}.md"
         file.parent.mkdir(parents=True, exist_ok=True)
-        file.write_text(f"# {lesson['title']}\n\n{result.markdown.strip()}\n\n---\n근거: {', '.join(cited)}\n", encoding="utf-8")
+        body = link_citations(result.markdown.strip())
+        file.write_text(f"# {lesson['title']}\n\n{body}\n\n## 참고 자료\n\n{references(cited)}\n", encoding="utf-8")
         written.append(file.name)
     return reply(runtime, {"written": written, "insufficient": insufficient}, thread_tokens=spent,
                  materials={topic: written})
 
 
-class Session(BaseModel):
-    lesson_id: LessonId
-    start: datetime = Field(description="시작 일시(ISO 8601, 로컬 시간)")
-    minutes: int = Field(ge=10, le=180)
+def local_now():
+    return datetime.now(ZoneInfo(env("LEFA_TIME_ZONE", "Asia/Seoul"))).replace(tzinfo=None)
 
-    @field_validator("start")
-    @classmethod
-    def naive_local(cls, value):
-        return local_time(value)
+
+def plan_sessions(topic, lesson_ids=None, first_start=None, every_days=2, minutes=None):
+    """Schedule of the lessons that have materials. Defaults: today 15:00 (tomorrow if past), every other day."""
+    course = read_curriculum(topic)
+    if course is None:
+        return []
+    ready = [x for x in course["lessons"] if (topics_dir() / topic / "materials" / f"{x['lesson_id']}.md").is_file()
+             and (not lesson_ids or x["lesson_id"] in lesson_ids)]
+    now = local_now()
+    start = local_time(first_start) if first_start else now.replace(hour=15, minute=0, second=0, microsecond=0)
+    if not first_start and start <= now:
+        start += timedelta(days=1)
+    return [{"lesson_id": x["lesson_id"], "title": x["title"], "start": start + timedelta(days=every_days * n),
+             "minutes": minutes or x["estimated_minutes"]} for n, x in enumerate(ready)]
 
 
 @tool
-def create_calendar_event(topic: Slug, sessions: Annotated[list[Session], Field(min_length=1, max_length=14)],
-                          runtime: ToolRuntime) -> Command:
-    """회차별 학습 일정을 Google Calendar에 등록한다(외부 MCP). 커리큘럼과 자료가 있어야 하고 사용자 승인이 필요하다."""
+def create_calendar_event(topic: Slug, runtime: ToolRuntime, lesson_ids: list[LessonId] | None = None,
+                          first_start: datetime | None = None, every_days: Annotated[int, Field(ge=1, le=14)] = 2,
+                          minutes: Annotated[int | None, Field(ge=10, le=180)] = None) -> Command:
+    """자료가 있는 회차들의 학습 일정을 Google Calendar에 등록한다(외부 MCP). 사용자 승인이 필요하다.
+    날짜·시각을 몰라도 인자를 생략하면 된다: 기본은 한국 시간 오늘 오후 3시(지났으면 내일), 하루 건너(2일 간격), 회차의 예상 소요 시간.
+    사용자가 정했을 때만 first_start(ISO), every_days, minutes, lesson_ids를 준다."""
+    plan = plan_sessions(topic, lesson_ids, first_start, every_days, minutes)
     course = read_curriculum(topic)
-    titles = {x["lesson_id"]: x["title"] for x in course["lessons"]}
     events = [{
-        "summary": f"[Lefa] {course['title']} · {titles[s.lesson_id]}",
-        "description": f"자료: topics/{topic}/materials/{s.lesson_id}.md",
-        "start": s.start.isoformat(), "end": (s.start + timedelta(minutes=s.minutes)).isoformat(),
-    } for s in sessions]
+        "summary": f"[Lefa] {course['title']} · {p['title']}",
+        "description": f"자료: topics/{topic}/materials/{p['lesson_id']}.md",
+        "start": p["start"].isoformat(), "end": (p["start"] + timedelta(minutes=p["minutes"])).isoformat(),
+    } for p in plan]
     created = create_calendar_events(events)
     return reply(runtime, {"created": created}, events=created)
 

@@ -47,7 +47,7 @@ tests/                 비용 없는 오프라인 정책 점검(가짜 모델)
 | `extract_video` | 영상 시청 후 요약·핵심 시각 추출 | Gemini (앞 5분만, 결과 캐시) |
 | `write_curriculum` | 토픽 폴더에 `curriculum.json` 저장 (승인 필요) | 파일 |
 | `write_materials` | 회차별 학습 자료 `materials/*.md` 작성 (추출한 영상과 `docs/`가 근거, 인용 포함, 부족하면 만들지 않음) | RAG |
-| `create_calendar_event` | 회차별 일정 등록 (승인 필요) | 외부 Google Calendar MCP |
+| `create_calendar_event` | 자료가 있는 회차들의 일정 등록. 인자를 생략하면 한국 시간 오늘 오후 3시(지났으면 내일), 하루 건너. 승인 카드에 계산된 일정이 표시됨 | 외부 Google Calendar MCP |
 
 정책이 판단하는 사실은 모두 state에 있어 Studio에서 보입니다: `thread_tokens`, `blocked`, `guardrail`, `topics`, `progress`, `queries`, `search_results`, `extracted`, `curriculum`, `materials`, `events`, `tool_audit`.
 

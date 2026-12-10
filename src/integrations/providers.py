@@ -80,7 +80,7 @@ class VideoNotes(BaseModel):
     key_points: list[KeyPoint] = Field(max_length=12)
 
 
-def extract_video(video_id, duration, focus):
+def extract_video(video_id, duration, focus, title=""):
     """Gemini watches the video and returns notes. Cached under <data>/sources so a rerun costs nothing."""
     cache = data_dir() / "sources" / f"{video_id}.json"
     if cache.is_file():
@@ -106,7 +106,7 @@ def extract_video(video_id, duration, focus):
         notes = VideoNotes.model_validate_json("".join(p.get("text", "") for p in parts if not p.get("thought")))
     except (KeyError, IndexError, ValueError):
         raise ProviderError("Gemini 영상", "구조화된 분석 응답을 받지 못했습니다.") from None
-    result = {"video_id": video_id, **notes.model_dump(),
+    result = {"video_id": video_id, "title": title, **notes.model_dump(),
               "tokens": int(response.get("usageMetadata", {}).get("totalTokenCount", 0))}
     cache.parent.mkdir(parents=True, exist_ok=True)
     cache.write_text(json.dumps(result, ensure_ascii=False, indent=1), encoding="utf-8")

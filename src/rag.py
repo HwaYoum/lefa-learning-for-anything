@@ -18,6 +18,11 @@ def video_chunks(video_id):
     return chunks
 
 
+def video_title(video_id):
+    file = data_dir() / "sources" / f"{video_id}.json"
+    return (json.loads(file.read_text(encoding="utf-8")).get("title") if file.is_file() else "") or video_id
+
+
 def doc_chunks(topic):
     """One chunk per paragraph, prefixed with its nearest heading so the heading's subject travels with it."""
     chunks = []
