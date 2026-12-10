@@ -1,6 +1,7 @@
 """YouTube Data API v3 and Gemini video extraction. Both are paid, so extractions are cached on disk."""
 import json
 import re
+import time
 from html import unescape
 
 import httpx
@@ -18,15 +19,23 @@ class ProviderError(RuntimeError):
         super().__init__(f"{service} · {message}")
 
 
+RETRYABLE = {429, 500, 502, 503, 504}
+
+
 def request_json(service, method, url, **kwargs):
-    try:
-        response = httpx.request(method, url, timeout=kwargs.pop("timeout", 60), **kwargs)
-        response.raise_for_status()
-        return response.json()
-    except httpx.HTTPStatusError as error:  # the URL may contain an API key, so never echo it
-        raise ProviderError(service, f"HTTP {error.response.status_code}") from None
-    except (httpx.RequestError, ValueError) as error:
-        raise ProviderError(service, type(error).__name__) from None
+    timeout = kwargs.pop("timeout", 60)
+    for attempt in range(3):  # a 503/429 is a momentary overload on the provider side, so wait and retry
+        try:
+            response = httpx.request(method, url, timeout=timeout, **kwargs)
+            response.raise_for_status()
+            return response.json()
+        except httpx.HTTPStatusError as error:  # the URL may contain an API key, so never echo it
+            if error.response.status_code in RETRYABLE and attempt < 2:
+                time.sleep(3 * (attempt + 1))
+                continue
+            raise ProviderError(service, f"HTTP {error.response.status_code}") from None
+        except (httpx.RequestError, ValueError) as error:
+            raise ProviderError(service, type(error).__name__) from None
 
 
 def parse_duration(value):
