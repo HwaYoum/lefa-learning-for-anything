@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 
 const gateway = "https://factchat-cloud.mindlogic.ai/v1/gateway";
@@ -5,7 +6,7 @@ const google = "https://generativelanguage.googleapis.com";
 const providers = new Set(["hai-native", "hai-openai", "google"]);
 const youtubeHosts = new Set(["youtube.com", "www.youtube.com", "m.youtube.com"]);
 const defaultModel = "gemini-3.5-flash-lite";
-const defaultQuestion = "영상의 핵심 설명 한 가지와, 00:10 전후에 실제 화면에서 확인할 수 있는 구체적인 내용 한 가지를 타임스탬프와 함께 알려줘.";
+const probePrompts = JSON.parse(readFileSync(new URL("./src/prompts.json", import.meta.url), "utf8")).youtube_probe;
 
 function normalizeYouTubeUrl(input) {
   const invalid = () => new Error("YOUTUBE_VIDEO_URL에 공개 YouTube 영상의 HTTPS 주소를 입력하세요.");
@@ -104,8 +105,8 @@ export async function probeYouTubeAnalysis({
   }
 
   const videoUrl = normalizeYouTubeUrl(env.YOUTUBE_VIDEO_URL);
-  const question = env.YOUTUBE_PROBE_QUESTION?.trim() || defaultQuestion;
-  const prompt = "제공된 영상의 화면과 음성을 근거로 한국어로 짧게 답해 주세요. 요청한 내용을 영상에서 확인할 수 없으면 그 사실을 밝혀 주세요.\n\n" + question;
+  const question = env.YOUTUBE_PROBE_QUESTION?.trim() || probePrompts.default_question;
+  const prompt = probePrompts.instructions + "\n\n" + question;
   const expectedText = env.YOUTUBE_EXPECTED_TEXT?.trim();
   const request = makeRequest(provider, model, videoUrl, prompt, key);
   const redact = (value) => value.replaceAll(key, "[비공개]");

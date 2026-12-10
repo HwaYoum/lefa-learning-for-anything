@@ -1,5 +1,8 @@
+import json
 import os
 from pathlib import Path
+
+PROMPTS = json.loads(Path(__file__).with_name("prompts.json").read_text(encoding="utf-8"))
 
 
 def env_value(name):
