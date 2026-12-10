@@ -122,7 +122,9 @@ class LefaPolicy(AgentMiddleware[LefaState, LefaContext]):
     def judge(self, state, ai):
         human = next((m for m in reversed(state["messages"]) if isinstance(m, HumanMessage)), None)
         calls = json.dumps([{"name": c["name"], "args": c["args"]} for c in ai.tool_calls], ensure_ascii=False)
-        text = f"[사용자 요청]\n{human.content if human else ''}\n\n[에이전트 응답]\n{ai.content}\n\n[도구 호출]\n{calls}"
+        # ponytail: long curricula are cut so the judge prompt always fits its context window
+        text = (f"[사용자 요청]\n{str(human.content if human else '')[:2000]}\n\n"
+                f"[에이전트 응답]\n{str(ai.content)[:3000]}\n\n[도구 호출]\n{calls[:4000]}")
         out = guard_model().with_structured_output(Verdict, include_raw=True).invoke([("system", GUARD), ("human", text)])
         verdict = out["parsed"] or Verdict(verdict="BLOCK", reason="입출력 판정 결과를 확인할 수 없습니다.")
         return verdict.model_dump(), tokens_of(out["raw"])
