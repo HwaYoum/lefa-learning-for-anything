@@ -84,7 +84,7 @@ def test_nested_curriculum_tool_returns_plain_checkpoint_data():
 
 def test_intent_tool_preserves_a_clear_creation_with_a_reference_course():
     model = ScriptedModel(
-        outputs=[{"action": "create"}], tool_name="interpret_request",
+        outputs=[{"action": "create", "start_time": ""}], tool_name="interpret_request",
     )
     result, _, _, _ = LearningAgent().decide(
         "interpret_request", {"request": "이 과정을 참고해 통계 과정을 새로 만들어 줘", "selected_course_id": "sql"},
@@ -94,6 +94,7 @@ def test_intent_tool_preserves_a_clear_creation_with_a_reference_course():
     assert not result["question"]
     assert not result["recommend_dates"]
     assert not result["publish_calendar"]
+    assert result["start_time"] is None
 
 
 def test_workflow_exposes_executed_model_tool_subgraphs_to_studio():

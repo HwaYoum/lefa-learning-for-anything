@@ -22,6 +22,20 @@ from .research import eligible_videos, research_actions, review_candidate, revie
 from .video_safety import VideoSafety
 
 COURSE_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
+DATE_REQUEST = re.compile(
+    r"권장\s*일정|수강\s*일|시작\s*(?:일|날짜)|날짜\s*(?:배정|지정|정해|붙여)|"
+    r"[0-9]{4}[-.][0-9]{1,2}[-.][0-9]{1,2}|[0-9]{1,2}\s*월\s*[0-9]{1,2}\s*일|"
+    r"(?:다음|이번)\s*주\s*[월화수목금토일]요일|\b(?:start date|study dates|due dates)\b", re.I,
+)
+CALENDAR_REQUEST = re.compile(
+    r"(?:캘린더|calendar).{0,24}(?:등록|추가|넣|올려|예약|동기화|add|sync)"
+    r"|\b(?:add|put|sync)\b.{0,40}\bcalendar\b", re.I,
+)
+CALENDAR_NEGATION = re.compile(
+    r"(?:캘린더|calendar).{0,28}(?:하지\s*(?:마|말|않)|말고|빼|없이|no\b)"
+    r"|\b(?:no|without|don't)\b.{0,25}\bcalendar\b", re.I,
+)
+STUDY_TIME = re.compile(r"(?:[0-9]+|한|두|세|네)\s*(?:분|시간|minutes?|hours?)", re.I)
 MIN_RELEVANCE = 0.35
 
 
@@ -227,11 +241,14 @@ def make_graph(services, checkpointer=None, *, studio=False):
     def interpret(state, agent_graph=None):
         courses = services.repo.call("list_courses")["courses"]
         known = {course["course_id"] for course in courses}
+        user_text = " ".join((state["request"], state["clarification"]))
+        wants_dates = bool(DATE_REQUEST.search(user_text))
+        wants_calendar = bool(CALENDAR_REQUEST.search(user_text) and not CALENDAR_NEGATION.search(user_text))
 
         def validate(candidate):
-            if candidate["start_date"]:
+            if (wants_dates or wants_calendar) and candidate["start_date"]:
                 date.fromisoformat(candidate["start_date"])
-            if candidate["start_time"]:
+            if wants_calendar and candidate["start_time"]:
                 time.fromisoformat(candidate["start_time"])
             target = candidate["course_id"]
             if target and candidate["action"] == "revise":
@@ -256,12 +273,16 @@ def make_graph(services, checkpointer=None, *, studio=False):
             return {**updates, "intent_question": question}
         if intent["action"] == "create":
             target = "course-" + sha256(state["operation"].encode()).hexdigest()[:20]
+        recommend_dates = wants_dates and intent["recommend_dates"]
+        publish = wants_calendar and intent["publish_calendar"]
+        minutes = intent["study_minutes"] if STUDY_TIME.search(user_text) else None
         return {
             **updates, "action": intent["action"], "course_id": target, "intent_question": "",
             "reference_course_id": state["course_id"] if intent["action"] == "create" else "",
-            "study_minutes": intent["study_minutes"] or state["study_minutes"],
-            "recommend_dates": intent["recommend_dates"], "publish_calendar": intent["publish_calendar"],
-            "start_date": intent["start_date"], "start_time": intent["start_time"],
+            "study_minutes": minutes or state["study_minutes"],
+            "recommend_dates": recommend_dates, "publish_calendar": publish,
+            "start_date": intent["start_date"] if recommend_dates or publish else None,
+            "start_time": intent["start_time"] if publish else None,
         }
 
     def clarify(state):

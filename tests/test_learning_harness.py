@@ -53,6 +53,28 @@ def test_recommended_dates_do_not_opt_in_to_calendar(tmp_path):
     assert services.calendar.events == []
 
 
+def test_a_course_duration_does_not_allow_model_invented_dates_or_calendar(tmp_path):
+    services = demo_services(tmp_path)
+    original_decide = services.agent.decide
+
+    def invented_schedule(name, evidence, **options):
+        result, used, audit, blocked = original_decide(name, evidence, **options)
+        if name == "interpret_request" and result:
+            result = {**result, "recommend_dates": True, "publish_calendar": True,
+                      "start_date": "2032-01-02", "start_time": "19:00", "study_minutes": 4}
+        return result, used, audit, blocked
+
+    services.agent.decide = invented_schedule
+    graph = make_graph(services)
+    config = {"configurable": {"thread_id": "duration-is-not-a-schedule"}}
+    result = graph.invoke({"request": "SQL을 4주 동안 주 3회씩 공부할 새 과정을 만들어 줘"}, config)
+    assert result["__interrupt__"][0].value["stage"] == "curriculum"
+    assert not result["recommend_dates"]
+    assert not result["publish_calendar"]
+    assert result["study_minutes"] == 120
+    assert all("recommended_date" not in lesson for lesson in result["lessons"])
+
+
 def test_calendar_schedule_resume_keeps_the_selected_time(tmp_path):
     services = demo_services(tmp_path)
     graph = make_graph(services)

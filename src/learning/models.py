@@ -1,6 +1,6 @@
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 
 class LearningIntent(BaseModel):
@@ -12,6 +12,11 @@ class LearningIntent(BaseModel):
     publish_calendar: bool = False
     start_date: str | None = Field(default=None, pattern=r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
     start_time: str | None = Field(default=None, pattern=r"^[0-9]{2}:[0-9]{2}$")
+
+    @field_validator("course_id", "start_date", "start_time", mode="before")
+    @classmethod
+    def blank_is_unspecified(cls, value):
+        return (value.strip() or None) if isinstance(value, str) else value
 
 
 class Goal(BaseModel):

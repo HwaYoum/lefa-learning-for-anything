@@ -8,14 +8,13 @@
 
 ## 재개 위치
 
-2026-12-10 KST에 사용자 요청으로 **이슈 7의 하네스 구현을 끝낸 뒤 작업을 멈췄다.** 사용자가 재개를 지시하면 이슈 8부터 이어서 진행한다. [에이전트 워크플로우·BT와 확정 요구사항](../../agent-design.md)
+2026-12-10 KST에 사용자 요청 범위인 **이슈 8의 Studio 검증까지 마쳤다.** 다음 개발 작업은 사용자 지시에 따라 이슈 9부터 이어간다. [에이전트 워크플로우·BT와 확정 요구사항](../../agent-design.md)
 
 - **이슈 1–7** — 기준 테스트, 조사 도구 경계, 과정·회차 형식, 의도 모델, 조사 전 승인, 영상 안전 결정, 생성·수정 하네스를 로컬 이슈 브랜치에 기록했다. 이 변경의 현재 기준은 `codex/feat/learning-harness` 브랜치다.
-- **마지막 검증** — 이슈 7 범위의 pytest 38개와 Node 영상 프로브 테스트 8개가 통과했다. CLI 데모에서 개요 승인, 수업 자료 승인, 같은 스레드에서 SQLite 버전 1 저장까지 확인했다. 이슈 9의 API 테스트와 Studio의 실제 공급자 호출은 이 검증 범위에 포함되지 않는다.
-- **이슈 8** — Studio 실행으로 `lefa` 그래프의 정상·차단 분기, HITL 재개, 토큰과 호출 기록을 확인해 [백엔드 검증 기록](../../backend-qa.md)에 추가할 차례다. 실제 공급자·Calendar 계정 검증은 데모 결과와 구분한다. [GitHub 이슈 #8](https://github.com/HwaYoum/lefa-learning-for-anything/issues/8)
-- **이슈 9–12** — 작업 중 보존한 API와 웹 초안이 같은 worktree에 있다. API 초안의 시작점은 `src/api.py`, 의존성은 `pyproject.toml`과 `uv.lock`, API 테스트는 `tests/test_api.py`다. 웹 초안은 `web/`에 있다. 각 이슈에서 해당 변경을 검토하고 개별 검증·커밋한다.
+- **이슈 8** — `codex/test/studio-harness-qa` 브랜치에서 Studio `lefa` 그래프의 정상·차단 분기, HITL 재개, 중복 승인과 일정 요청을 확인했다. 실제 Ollama 구조화 도구 호출, pytest 39개와 Node 영상 프로브 8개 결과를 [백엔드 검증 기록](../../backend-qa.md)에 남겼다. [GitHub 이슈 #8](https://github.com/HwaYoum/lefa-learning-for-anything/issues/8)
+- **이슈 9–12** — API와 웹 초안은 기존 하네스 worktree에 있다. 재개할 때 이슈 8 브랜치의 검증 완료 상태를 기준으로, API 초안 `src/api.py`·`pyproject.toml`·`uv.lock`·`tests/test_api.py`와 웹 초안 `web/`을 각 이슈에서 검토하고 개별 검증·커밋한다.
 - **이슈 13** — API와 웹을 연결한 뒤 생성→수강→완료→수정으로 이어지는 테스트를 실행한다. 날짜 요청 유무, 승인 중 새로고침, 중복 승인, 영상 재생 불가, 기존 진도 보존을 포함한다.
-- **작업 위치** — `C:/Users/YJH/.codex/worktrees/lefa-issues/lefa-learning-for-anything`. 기존 프로젝트의 `main`과 별도로 이 worktree에서 작업했다. GitHub 이슈 번호는 이 문서의 순서와 동일한 #1–#13이다.
+- **작업 위치** — 이슈 8 검증은 `C:/Users/YJH/.codex/worktrees/lefa-studio-qa/lefa-learning-for-anything`에서 수행했다. API와 웹 초안은 `C:/Users/YJH/.codex/worktrees/lefa-issues/lefa-learning-for-anything`에 보존했다. GitHub 이슈 번호는 이 문서의 순서와 동일한 #1–#13이다.
 
 CLI에서 권장 수강 시작일은 `--start-date`로 지정하고, 실제 Google Calendar 쓰기는 `--calendar`를 별도로 지정한 뒤 승인한다.
 

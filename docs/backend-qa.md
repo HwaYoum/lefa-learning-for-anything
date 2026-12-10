@@ -1,5 +1,35 @@
 # Lefa 백엔드 검증 기록
 
+## 이슈 #8 · 하네스 변경 후 Studio 검증
+
+2026-12-10 KST. 잠금 파일의 Python·Studio 환경과 임시 SQLite에 연결한 `lefa` 그래프에서 로컬 Studio API로 실행했다. 먼저 `/ok`와 `/assistants/search`로 서버와 그래프 등록을 확인한 뒤, `/threads/{id}/runs/wait`로 실행·재개하고 `/threads/{id}/state` 및 SQLite MCP 조회로 실제 상태를 대조했다.
+
+| 검증 | 기대 동작 | 실제 동작과 로그 |
+| --- | --- | --- |
+| 질문 생략·조사 전 승인 | 충분한 생성 요청은 질문을 생략하고 조사 없이 개요에서 멈춘다. | `next=["approve_curriculum"]`, 검색·영상 분석·저장 0건. |
+| 개요 승인·회차 제작 | 같은 스레드의 승인 후에만 조사한다. 최종 승인 대기 중에는 쓰지 않는다. | `next=["approve_content"]`, 검색 2회·영상 분석 2회·저장 0건. 조사 기록에 `search_videos`, `analyze_video`, `finish_research`가 남았다. |
+| 최종 승인·저장 | 승인한 회차가 같은 스레드에서 한 번 저장된다. | `status=saved`, SQLite 버전 1, 회차 2개, Calendar 쓰기 0건. 두 회차가 같은 영상의 서로 다른 구간을 사용했다. 이전 승인 ID를 다시 전송해도 저장 데이터와 버전 1이 유지됐다. |
+| 개요·최종 승인 거절 | 과정과 일정이 저장되지 않는다. 개요 거절은 조사도 실행하지 않는다. | 두 경우 모두 `status=rejected`, 저장과 Calendar 쓰기 0건. 개요 거절 시 검색·영상 분석 0건. |
+| 영상 안전 차단 | 차단·불확실 영상이 저장과 회차 근거에서 제외된다. | 안전 판정을 주입한 별도 Studio 데모에서 `BLOCK → UNCERTAIN`, 채택 구간 0개, `status=insufficient_evidence`, 저장 0건. |
+| 근거 부족 | 영상 예산 안에 검증 근거가 없으면 종료한다. | 영상 예산 100초에서 검색 2회·분석 0회, `status=insufficient_evidence`, 저장 0건. |
+| 입력 정책·모델 예산 | 차단 요청과 예산 부족 요청은 도구 실행 전 멈춘다. | 타인 Calendar 조회 요청에서 `status=blocked`, 검색 0회. 예산 50 토큰에서 `status=blocked`, 모델 사용량 0 토큰·도구 0회. |
+| 질문 후 수정 | 대상이 모호하면 한 번 질문하고 같은 스레드에서 답변을 사용한다. 완료한 회차를 보존한다. | `clarify → approve_revision`, 질문 1회·새 검색 0회. 저장한 JOIN 구간 `SQLdemo0002:50-215` 회수. 승인 후 버전 2→3, 완료 회차 `lesson-1` 유지. |
+
+### 실제 공급자와 회귀 확인
+
+- 로컬 Ollama `qwen3:4b-instruct-2507-q4_K_M`에서 실제 도구 응답을 받았다. SQL 4주·주 3회 요청을 생성 의도로 제출했고 1,026 토큰을 사용했다. 질문·권장 수강일·Calendar 등록을 추정하지 않았다.
+- 같은 Ollama 모델을 별도 영상 결정 모델로 호출했다. 합성 영상 관찰을 입력했을 때 `ALLOW`를 반환했다. 관찰 모의 사용량 45 토큰을 포함한 누계는 647 토큰이었다. Studio의 `BLOCK`·`UNCERTAIN` 검증은 고정 판정으로 재현했다.
+- Ollama가 빈 시작 시간을 제출하면 의도 도구가 회차 계획으로 넘어가지 못하는 현상을 재현했다. 선택 입력의 빈 문자열을 미지정으로 처리하고, 요청에서 근거가 없는 날짜·Calendar·회차 시간을 하네스에서 반영하지 않도록 수정했다.
+- 이번 실행에는 로컬 데모 서비스와 Ollama를 사용했다. HAI GPT, Gemini 실제 영상 분석, YouTube 검색, Google Calendar 원격 MCP의 새 호출은 별도 인증 환경에서 검증할 항목이다. 기존 실제 호출 기록은 아래에 남아 있다.
+- 전체 pytest 39개와 Node 영상 프로브 테스트 8개가 통과했다. pytest에는 기존 LangSmith 경고 17개가 있었다.
+
+Studio 재현 명령은 PowerShell에서 아래와 같다. UI에서 그래프 `lefa`를 선택하고 정상 학습 요청과 정책 차단 요청을 각각 실행한다.
+
+```powershell
+$env:LEFA_STUDIO_DEMO = "1"
+uv run --locked --group studio langgraph dev --allow-blocking
+```
+
 ## 하네스 변경 전 기준
 
 2026-12-10 KST, 별도 worktree에서 데모 데이터로 확인했다. Python 테스트 16개와 Node 영상 프로브 테스트 8개가 통과했다. Python 실행에는 기존 LangSmith 경고 17개가 있었다.
