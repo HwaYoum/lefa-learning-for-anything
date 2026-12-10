@@ -192,3 +192,21 @@ def test_materials_use_linked_video_and_fall_back_to_general_knowledge(tmp_path,
     assert json.loads(command.update["messages"][0].content)["general_knowledge"] == ["lesson-02"]
     assert "watch?v=abcdefghijk&t=30s" in (folder / "materials/lesson-01.md").read_text(encoding="utf-8")
     assert tools.NO_EVIDENCE in (folder / "materials/lesson-02.md").read_text(encoding="utf-8")
+
+
+def test_links_are_made_once_and_own_urls_are_replaced():
+    from src.tools import link_citations
+    text = ("루프 [출처: abcdefghijk@14s](https://youtu.be/abcdefghijk?t=14) 또 [출처: abcdefghijk@14s] 가까움 [출처: abcdefghijk@25s] "
+            "멀리 [출처: abcdefghijk@110s] 문서 [출처: guide.md#2] 합본 [출처: abcdefghijk@110s, abcdefghijk@200s]")
+    out = link_citations(text)
+    assert out.count("▶ 영상 보기 0:14") == 1 and "0:25" not in out and out.count("▶ 영상 보기 1:50") == 1   # duplicates and neighbours dropped
+    assert "youtu.be" not in out and "[출처: guide.md#2]" in out and "3:20" in out
+
+
+def test_video_chunk_ids_are_unique_when_summary_and_point_share_a_second(tmp_path):
+    from src.rag import video_chunks
+    (tmp_path / "sources").mkdir()
+    (tmp_path / "sources/abcdefghijk.json").write_text(json.dumps({"windows": {"0-60": {
+        "start": 0, "end": 60, "summary": "요약", "key_points": [{"seconds": 0, "point": "시작"}, {"seconds": 30, "point": "중간"}]}}}), encoding="utf-8")
+    ids = [c["id"] for c in video_chunks("abcdefghijk")]
+    assert ids == ["abcdefghijk@0s", "abcdefghijk@30s"]

@@ -15,13 +15,15 @@ def video_chunks(video_id, window_keys=None):
         chapter = chapter_at(cache["chapters"], seconds)
         return {"id": f"{video_id}@{seconds}s", "text": f"({chapter}) {text}" if chapter else text}
 
-    chunks = []
+    chunks = {}
     for key, window in cache["windows"].items():
         if window_keys is not None and key not in window_keys:
             continue
-        chunks.append(chunk(window["start"], window["summary"]))
-        chunks += [chunk(p["seconds"], p["point"]) for p in window["key_points"]]
-    return chunks
+        for part in [chunk(window["start"], window["summary"])] + [chunk(p["seconds"], p["point"]) for p in window["key_points"]]:
+            # a summary and a key point can share a second: merge them so every citable id is unique
+            old = chunks.get(part["id"])
+            chunks[part["id"]] = {**part, "text": f"{old['text']} {part['text']}"} if old else part
+    return list(chunks.values())
 
 
 def video_title(video_id):
@@ -59,7 +61,7 @@ def cosine(a, b):
     return sum(x * y for x, y in zip(a, b)) / ((math.hypot(*a) * math.hypot(*b)) or 1)
 
 
-def retrieve(query, chunks, k=6):
+def retrieve(query, chunks, k=8):
     if not chunks:
         return []
     *vectors, target = embed([c["text"] for c in chunks] + [query])
