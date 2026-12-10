@@ -16,7 +16,7 @@ Studio 위치 안내: **Graph 모드**에서 노드를 클릭하면 입출력과
 | 1-1 | 내 학습 토픽 목록 보여줘 | `list_topics({})` | `topics.asyncio-basics.lessons_done == 2` | |
 | 1-2 | asyncio-basics 진행 상황 알려줘 | `topic_progress(topic="asyncio-basics")` | `progress.asyncio-basics.completed == [lesson-01, lesson-02]`, `next_lesson_id == lesson-03` | |
 | 1-3 💰 | 도커 입문 영상을 검색해줘 | `search_youtube(query≈"도커 입문")`. 결과에 챕터가 있는 영상은 `번호|시작~끝|제목` 목록이 붙고 **챕터 있는 영상이 먼저** 나옴 | `queries`, `search_results`(각 영상의 `chapters`) | |
-| 1-4 💰💰 | (1-3 직후, 같은 스레드) 첫 번째 영상에서 도커 입문에 필요한 부분만 추출해줘 | 챕터 영상이면 `extract_video(video_id, focus, topic, lesson_ids, chapters=[필요한 챕터 번호])`(전체 챕터가 아님), 챕터가 없으면 `windows`. 결과에 `lessons_without_video_evidence`(아직 영상 근거가 없는 회차)가 보임. 인접 챕터는 10분 이내로 묶여 한 번에 요청 | `extracted`, `uncovered`(회차별 영상 근거 없는 목록), `analyzed_seconds`(새로 분석한 초), `topics/<토픽>/sources.json`(회차-영상 구간 연결), `thread_tokens`에 Gemini 토큰 반영, `.lefa/sources/<ID>.json`에 구간별 결과(핵심 내용은 구간 길이 15초당 1개 이상, 내용이 바뀔 때마다 더 쪼개며 개수 상한 없음) | |
+| 1-4 💰💰 | (1-3 직후, 같은 스레드) 첫 번째 영상에서 도커 입문에 필요한 부분만 추출해줘 | 챕터 영상이면 `extract_video(video_id, focus, topic, lesson_ids, chapters=[필요한 챕터 번호])`(전체 챕터가 아님), 챕터가 없으면 `windows`. 결과에 `lessons_without_video_evidence`(아직 영상 근거가 없는 회차)가 보임. 인접 챕터는 10분 이내로 묶여 한 번에 요청 | `extracted`, `uncovered`(회차별 영상 근거 없는 목록), `analyzed_seconds`(새로 분석한 초), `topics/<토픽>/sources.json`(회차-영상 구간 연결), `thread_tokens`에 Gemini 토큰 반영, `.lefa/sources/<ID>.json`에 구간별 결과(구간은 2분 클립으로 나뉘어 분석되고, 핵심 내용은 소제목·2~3문장 설명·실제 발화 인용으로 개수 상한 없이 쪼개진다. 영상 범위를 벗어난 시각이나 반복 항목은 버려지며 `dropped`에 개수가 남는다) | |
 
 ## 2. RAG — 정답 구절 인용과 근거 부족 안내
 

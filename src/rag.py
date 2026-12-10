@@ -7,6 +7,13 @@ from .integrations.providers import ProviderError, chapter_at, load_cache, reque
 from .models import HAI_API
 
 
+def point_text(point):
+    if "detail" not in point:  # a note saved by an older version
+        return point["point"]
+    quote = f' (영상 속 말: "{point["quote"]}")' if point.get("quote") else ""
+    return f"{point['label']}: {point['detail']}{quote}"
+
+
 def video_chunks(video_id, window_keys=None):
     """One chunk per window summary and per key point; ids carry the second so a citation can link to that moment."""
     cache = load_cache(video_id)
@@ -19,7 +26,7 @@ def video_chunks(video_id, window_keys=None):
     for key, window in cache["windows"].items():
         if window_keys is not None and key not in window_keys:
             continue
-        for part in [chunk(window["start"], window["summary"])] + [chunk(p["seconds"], p["point"]) for p in window["key_points"]]:
+        for part in [chunk(window["start"], window["summary"])] + [chunk(p["seconds"], point_text(p)) for p in window["key_points"]]:
             # a summary and a key point can share a second: merge them so every citable id is unique
             old = chunks.get(part["id"])
             chunks[part["id"]] = {**part, "text": f"{old['text']} {part['text']}"} if old else part
