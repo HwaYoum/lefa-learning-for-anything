@@ -85,6 +85,10 @@ def check_tool(name: str, args: dict[str, Any], state: dict) -> str | None:
             for done in outline["completed"]:
                 if done not in new or any(new[done].get(k) != old[done].get(k) for k in ("title", "objective")):
                     return f"완료한 회차({done})는 바꾸거나 삭제할 수 없습니다."
+    if name == "mark_lesson_done":
+        course = read_curriculum(topic)
+        if course is None or args.get("lesson_id") not in {x["lesson_id"] for x in course["lessons"]}:
+            return "저장된 커리큘럼에 있는 토픽과 회차만 완료로 기록할 수 있습니다."
     if name in ("write_materials", "create_calendar_event"):
         course = read_curriculum(topic)
         if course is None:

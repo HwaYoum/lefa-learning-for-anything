@@ -31,6 +31,7 @@ def main():
         {"topic": TOPIC, "title": "파이썬 asyncio 기초", "goal": "asyncio로 동시성 코드를 작성한다", "lessons": lessons},
         ensure_ascii=False, indent=1), encoding="utf-8")
     with closing(connect(progress_db())) as db, db:
+        db.execute("INSERT INTO topics (topic, title) VALUES (?, ?) ON CONFLICT(topic) DO UPDATE SET title=excluded.title", (TOPIC, "파이썬 asyncio 기초"))
         db.execute("DELETE FROM progress WHERE topic=?", (TOPIC,))
         db.executemany("INSERT INTO progress VALUES (?, ?)", [(TOPIC, "lesson-01"), (TOPIC, "lesson-02")])
     print(f"{folder} 준비 완료: 5회차 중 lesson-01, lesson-02 완료")

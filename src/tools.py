@@ -61,6 +61,13 @@ def topic_progress(topic: Slug, runtime: ToolRuntime) -> Command:
     return reply(runtime, result, **({} if "error" in result else {"progress": {topic: result}}))
 
 
+@tool
+def mark_lesson_done(topic: Slug, lesson_id: LessonId, runtime: ToolRuntime) -> Command:
+    """사용자가 한 회차를 끝냈다고 말하면 진행도에 완료로 기록한다(내부 MCP)."""
+    result = internal_mcp("mark_lesson_done", topic=topic, lesson_id=lesson_id)
+    return reply(runtime, result, **({} if "error" in result else {"progress": {topic: result}}))
+
+
 # --- YouTube + Gemini -------------------------------------------------------------------------------------
 
 MAX_WINDOWS = 8
@@ -171,6 +178,7 @@ def write_curriculum(topic: Slug, title: str, goal: str, lessons: Annotated[list
     file.parent.mkdir(parents=True, exist_ok=True)
     body = {"topic": topic, "title": title, "goal": goal, "lessons": [x.model_dump() for x in lessons]}
     file.write_text(json.dumps(body, ensure_ascii=False, indent=1), encoding="utf-8")
+    internal_mcp("register_topic", topic=topic, title=title)   # the topic list lives in SQLite
     ids = [x.lesson_id for x in lessons]
     pending = [x for x in ids if not (topics_dir() / topic / "materials" / f"{x}.md").is_file()]
     return reply(runtime, {"saved": str(file), "lessons": ids}, curriculum={topic: ids}, uncovered={topic: pending})
@@ -295,4 +303,4 @@ def create_calendar_event(topic: Slug, runtime: ToolRuntime, lesson_ids: list[Le
     return reply(runtime, {"created": created}, events=created)
 
 
-TOOLS = [list_topics, topic_progress, search_youtube, extract_video, write_curriculum, write_materials, create_calendar_event]
+TOOLS = [list_topics, topic_progress, mark_lesson_done, search_youtube, extract_video, write_curriculum, write_materials, create_calendar_event]

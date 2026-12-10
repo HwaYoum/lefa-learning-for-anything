@@ -20,7 +20,7 @@ src/
   integrations/
     providers.py       YouTube Data API 검색, Gemini 영상 추출(결과는 디스크 캐시)
     connections.py     내부 MCP 클라이언트(stdio), 외부 Google Calendar MCP 클라이언트
-    sqlite_mcp.py      직접 만든 내부 MCP 서버(list_topics, topic_progress)
+    sqlite_mcp.py      직접 만든 내부 MCP 서버(list_topics, topic_progress, register_topic, mark_lesson_done)
     oauth.py           Calendar 최초 인증: uv run python -m src.integrations.oauth
 qa/                    시험 데이터(seed)와 시험사례(cases.md)
 tests/                 비용 없는 오프라인 정책 점검(가짜 모델)
@@ -43,9 +43,10 @@ tests/                 비용 없는 오프라인 정책 점검(가짜 모델)
 |---|---|---|
 | `list_topics` | 사용자의 토픽 목록 | 내부 MCP |
 | `topic_progress` | 한 토픽의 진행도 + 전체 목차 | 내부 MCP |
+| `mark_lesson_done` | 사용자가 끝냈다고 한 회차를 완료로 기록(SQLite) | 내부 MCP |
 | `search_youtube` | 키워드로 영상 검색. 설명란의 챕터를 파싱해 함께 돌려주고 챕터 있는 영상을 먼저 보여줌 | YouTube Data API |
 | `extract_video` | 필요한 구간만 Gemini가 시청해 요약·핵심 시각 추출. 챕터 있는 영상은 챕터 번호로, 없으면 시작·끝 초로 구간을 고름(구간당 최대 10분, 인접 챕터는 10분 이내로 묶어 한 번에 요청). 스레드당 분석 한도 30분, 구간별 캐시. 구간이 근거가 될 회차(`topic`, `lesson_ids`)를 함께 기록 | Gemini |
-| `write_curriculum` | 토픽 폴더에 `curriculum.json` 저장 (승인 필요) | 파일 |
+| `write_curriculum` | 토픽 폴더에 `curriculum.json` 저장하고 토픽을 SQLite에 등록 (승인 필요) | 파일 + 내부 MCP |
 | `write_materials` | 회차별 학습 자료 `materials/*.md` 작성. 그 회차에 연결한 영상 구간과 `docs/`가 근거(링크 인용). 근거가 없으면 AI의 일반 지식으로 쓰고 자료 맨 위에 표시 | RAG |
 | `create_calendar_event` | 자료가 있는 회차들의 일정 등록. 인자를 생략하면 한국 시간 오늘 오후 3시(지났으면 내일), 하루 건너. 승인 카드에 계산된 일정이 표시됨 | 외부 Google Calendar MCP |
 
@@ -60,7 +61,7 @@ tests/                 비용 없는 오프라인 정책 점검(가짜 모델)
 .lefa/topics/<토픽>/docs/*.md         RAG에 쓸 사용자 문서(선택)
 .lefa/topics/<토픽>/sources.json      회차별로 연결한 영상 구간
 .lefa/sources/<영상ID>.json           Gemini 영상 추출 캐시
-.lefa/progress.sqlite3                완료한 회차(내부 MCP가 읽음)
+.lefa/progress.sqlite3                토픽 목록(`topics`)과 완료한 회차(`progress`). 내부 MCP가 읽고 씀
 ```
 
 ## 준비
