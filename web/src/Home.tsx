@@ -36,7 +36,7 @@ function Greeting({ kind }: { kind: keyof typeof greetings }) {
   )
 }
 
-export function EmptyHome() {
+export function EmptyHome({ onRequest }: { onRequest: () => void }) {
   return (
     <>
       <h1 className="page-title">학습 홈</h1>
@@ -45,6 +45,7 @@ export function EmptyHome() {
         <span className="empty-icon"><BookOpen aria-hidden="true" size={27} /></span>
         <h2>첫 프로젝트를 만들어 볼까요?</h2>
         <p>배우고 싶은 주제와 쓸 수 있는 시간을 두두에게 알려 주세요.</p>
+        <button className="primary-button" aria-haspopup="dialog" onClick={onRequest}><Sparkles size={17} /> 두두에게 요청하기</button>
       </section>
     </>
   )
