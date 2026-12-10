@@ -7,7 +7,7 @@ from .integrations.providers import ProviderError, chapter_at, load_cache, reque
 from .models import HAI_API
 
 
-def video_chunks(video_id):
+def video_chunks(video_id, window_keys=None):
     """One chunk per window summary and per key point; ids carry the second so a citation can link to that moment."""
     cache = load_cache(video_id)
 
@@ -16,7 +16,9 @@ def video_chunks(video_id):
         return {"id": f"{video_id}@{seconds}s", "text": f"({chapter}) {text}" if chapter else text}
 
     chunks = []
-    for window in cache["windows"].values():
+    for key, window in cache["windows"].items():
+        if window_keys is not None and key not in window_keys:
+            continue
         chunks.append(chunk(window["start"], window["summary"]))
         chunks += [chunk(p["seconds"], p["point"]) for p in window["key_points"]]
     return chunks

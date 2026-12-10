@@ -149,11 +149,46 @@ def test_chapter_windows_are_merged_up_to_ten_minutes():
     assert plan_windows({**video, "chapters": []}, None, [{"start": 100, "end": 700}]) == [(100, 700)]
 
 
-def test_video_budget_and_window_policy(monkeypatch):
+def test_video_budget_and_window_policy(monkeypatch, tmp_path):
     monkeypatch.setenv("LEFA_VIDEO_BUDGET_SECONDS", "900")
+    file = tmp_path / "topics/asyncio/curriculum.json"
+    file.parent.mkdir(parents=True)
+    file.write_text(json.dumps(CURRICULUM), encoding="utf-8")
     state = {"search_results": {"v" * 11: chaptered(200, 400, 900, 1200)}, "analyzed_seconds": 0}
-    args = {"video_id": "v" * 11, "focus": "x"}
+    args = {"video_id": "v" * 11, "focus": "x", "topic": "asyncio", "lesson_ids": ["lesson-01"]}
     assert policies.check_tool("extract_video", {**args, "chapters": [0, 1]}, state) is None
     assert "한도" in policies.check_tool("extract_video", {**args, "chapters": [4]}, state)
     assert "챕터" in policies.check_tool("extract_video", {**args, "windows": [{"start": 0, "end": 100}]}, state)
     assert "한도" in policies.check_tool("extract_video", {**args, "chapters": [0, 1]}, {**state, "analyzed_seconds": 800})
+    assert "없는 회차" in policies.check_tool("extract_video", {**args, "lesson_ids": ["lesson-09"], "chapters": [0]}, state)
+    assert "먼저 저장" in policies.check_tool("extract_video", {**args, "topic": "nope", "chapters": [0]}, state)
+
+
+def test_materials_use_linked_video_and_fall_back_to_general_knowledge(tmp_path, monkeypatch):
+    import src.tools as tools
+    folder = tmp_path / "topics/asyncio"
+    folder.mkdir(parents=True)
+    two = {**CURRICULUM, "lessons": [LESSON, {**LESSON, "lesson_id": "lesson-02", "title": "Task"}]}
+    (folder / "curriculum.json").write_text(json.dumps(two), encoding="utf-8")
+    (folder / "sources.json").write_text(json.dumps({"lesson-01": {"abcdefghijk": ["0-60"]}}), encoding="utf-8")
+    cache = tmp_path / "sources"
+    cache.mkdir()
+    (cache / "abcdefghijk.json").write_text(json.dumps({"title": "영상", "chapters": [], "windows": {
+        "0-60": {"start": 0, "end": 60, "summary": "루프 요약", "key_points": [{"seconds": 30, "point": "루프는 작업을 번갈아 실행한다"}]},
+        "60-120": {"start": 60, "end": 120, "summary": "연결 안 됨", "key_points": []}}}), encoding="utf-8")
+    seen = []
+    monkeypatch.setattr(tools, "retrieve", lambda query, pool: seen.append([c["id"] for c in pool]) or pool)
+    answers = iter([tools.Evidence(grounded=True, markdown="루프 설명 [출처: abcdefghijk@30s]", citations=["abcdefghijk@30s"]),
+                    tools.Evidence(grounded=False, markdown="Task는 코루틴을 감싼 것입니다.", citations=[])])
+
+    class Writer:
+        def invoke(self, messages):
+            return {"parsed": next(answers), "raw": say("ok")}
+
+    monkeypatch.setattr(tools, "get_model", lambda name: type("M", (), {"with_structured_output": lambda self, *a, **k: Writer()})())
+    runtime = type("R", (), {"tool_call_id": "x", "state": {}, "context": {"provider": "hai"}})()
+    command = tools.write_materials.func(topic="asyncio", runtime=runtime)
+    assert seen[0] == ["abcdefghijk@0s", "abcdefghijk@30s"] and seen[1] == []   # only the window linked to lesson-01
+    assert json.loads(command.update["messages"][0].content)["general_knowledge"] == ["lesson-02"]
+    assert "watch?v=abcdefghijk&t=30s" in (folder / "materials/lesson-01.md").read_text(encoding="utf-8")
+    assert tools.NO_EVIDENCE in (folder / "materials/lesson-02.md").read_text(encoding="utf-8")

@@ -26,6 +26,7 @@ class LefaState(AgentState):
     queries: NotRequired[Annotated[list[str], unique]]              # YouTube searches already made
     search_results: NotRequired[Annotated[dict[str, Any], merge]]   # video_id -> {title, duration}
     extracted: NotRequired[Annotated[list[str], unique]]            # video ids analysed by Gemini
+    uncovered: NotRequired[Annotated[dict[str, Any], merge]]        # topic -> lessons that still have no video evidence
     analyzed_seconds: NotRequired[Annotated[int, operator.add]]     # video seconds Gemini analysed this thread
     curriculum: NotRequired[Annotated[dict[str, Any], merge]]       # slug -> lesson ids written this thread
     materials: NotRequired[Annotated[dict[str, Any], merge]]        # slug -> md files written this thread
